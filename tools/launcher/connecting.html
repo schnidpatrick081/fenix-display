@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8"/>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #00ff00;
+    font: 22px "Segoe UI", sans-serif; }
+  body { display: flex; align-items: center; justify-content: center; }
+</style>
+</head>
+<body>Server startet …
+<script>
+(function () {
+  var next = new URLSearchParams(location.search).get("next");
+  if (!next) return;
+  var origin = next.split("/").slice(0, 3).join("/");
+  var wsUrl = origin.replace(/^http/, "ws") + "/ws/live?aircraft=fenix&du=wait";
+  function hop() {
+    var sock;
+    var done = false;
+    try { sock = new WebSocket(wsUrl); }
+    catch (e) { setTimeout(hop, 250); return; }
+    var timer = setTimeout(function () {
+      if (done) return;
+      done = true;
+      try { sock.close(); } catch (err) {}
+      setTimeout(hop, 250);
+    }, 700);
+    sock.onopen = function () {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { sock.close(); } catch (err) {}
+      location.replace(next);
+    };
+    sock.onerror = function () {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      setTimeout(hop, 250);
+    };
+  }
+  hop();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+{
+  "entries": [
+    {
+      "version": "0.2.0",
+      "date": "2026-12-04",
+      "items": {
+        "de": [
+          "Die Hauptseite heißt Fenix Display und zeigt die Versionsnummer.",
+          "Menüleiste mit Einstellungen, Hilfe und Update.",
+          "Einstellungen: Deutsch und Englisch für die Hauptseite.",
+          "Hilfe: Designed by feltypaede. Kein Capture, kein Popout, kein Glassout. Alles selbst gezeichnet. Die Daten kommen nur über Port und Server von Fenix.",
+          "Update installiert die neue Version, schließt die Hauptseite und öffnet sie mit dieser Version neu.",
+          "Änderungsprotokoll in diesem Fenster, gefüllt mit dem, was in der Version geändert wurde.",
+          "ELEC: Batterien OFF, Generatoren 0 % / 0 V / 0 HZ, IDG 0 °C, EXT PWR 115 V / 400 HZ, TR-Werte wie im Fenix.",
+          "WHEEL zeigt PARK BRK und TCAS STBY nicht mehr. Diese Meldungen bleiben auf dem Upper ECAM.",
+          "COND liest die zweite Temperatur des hinteren Bereichs mit."
+        ],
+        "en": [
+          "The main window is named Fenix Display and shows the version number.",
+          "Menu bar with Settings, Help and Update.",
+          "Settings: German and English for the main window.",
+          "Help: Designed by feltypaede. No capture, no popout, no glassout. Everything is drawn by us. Data comes from Fenix only through the port and the server.",
+          "Update installs the new version, closes the main window and opens it again on that version.",
+          "Changelog in this window, filled with what changed in the version.",
+          "ELEC: batteries OFF, generators 0 % / 0 V / 0 HZ, IDG 0 °C, EXT PWR 115 V / 400 HZ, TR values as on the Fenix.",
+          "WHEEL no longer shows PARK BRK and TCAS STBY. Those messages stay on the upper ECAM.",
+          "COND also reads the second temperature of the aft compartment."
+        ]
+      }
+    }
+  ]
+}

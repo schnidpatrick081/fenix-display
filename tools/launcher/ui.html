@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8"/>
+<title>Fenix Display</title>
+<style>
+  html,body{margin:0;background:#0c1018;color:#d8dde8;font-family:Segoe UI,Consolas,monospace;height:100%;overflow:hidden}
+  .menubar{display:flex;align-items:stretch;background:#f3f3f3;color:#1a1a1a;border-bottom:1px solid #c8c8c8;font-family:"Segoe UI",sans-serif;user-select:none}
+  .menubar button{background:transparent;color:#1a1a1a;border:0;border-radius:0;padding:6px 14px;font:13px "Segoe UI",sans-serif;font-weight:400}
+  .menubar button:hover{background:#e5f3ff;filter:none}
+  .wrap{padding:16px 18px;display:flex;flex-direction:column;gap:12px;height:calc(100% - 32px);box-sizing:border-box}
+  .pop{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:20}
+  .pop.show{display:flex}
+  .pop .card{width:min(460px,calc(100% - 36px));background:#171c22;border:1px solid #2c3640;border-radius:12px;padding:16px}
+  .pop h2{margin:0 0 10px;font-size:16px;color:#fff}
+  .pop p{margin:0 0 8px;color:#c5ced6;white-space:pre-wrap}
+  .loglist{max-height:280px;overflow:auto;display:flex;flex-direction:column;gap:10px}
+  .logver ul{margin:4px 0 0;padding-left:18px}
+  .logver li{margin:2px 0}
+  .langrow{display:flex;gap:8px;margin-top:8px}
+  .langrow button.active{outline:2px solid #3d8bfd}
+  h1{margin:0;font-size:16px;color:#fff;letter-spacing:.04em}
+  .sub{font-size:12px;color:#8a93a6}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  label.chk{display:flex;gap:8px;align-items:center;background:#151b28;border:1px solid #2a3348;border-radius:6px;padding:10px 12px;cursor:pointer}
+  label.chk:hover{border-color:#4a6}
+  label.chk input{transform:scale(1.15)}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  button{background:#1c2740;color:#e8eefc;border:1px solid #3a4a66;border-radius:6px;padding:9px 14px;font-weight:700;cursor:pointer}
+  button.primary{background:#1d3a24;border-color:#3d7a4a;color:#9dffb0}
+  button:hover{filter:brightness(1.1)}
+  select,input[type=number]{background:#121824;color:#eee;border:1px solid #334;border-radius:4px;padding:6px 8px}
+  .status{font-size:12px;color:#7ddea0;min-height:1.2em}
+  .hint{font-size:11px;color:#6b7385;line-height:1.4}
+  .tabs{display:flex;gap:6px}
+  .tabs button{flex:1}
+  .tabs button.on{background:#1d3a24;border-color:#3d7a4a;color:#9dffb0}
+  .page{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto}
+  .seat{background:#151b28;border:1px solid #2a3348;border-radius:6px;padding:8px 10px}
+  .seat .head{display:flex;align-items:center;justify-content:space-between;font-weight:700}
+  .dot{width:10px;height:10px;border-radius:50%;display:inline-block;margin-right:6px;background:#a33}
+  .dot.on{background:#3d7a4a}
+  .panels{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+  .pill{font-size:11px;padding:3px 8px;border-radius:99px;border:1px solid #a33;color:#f0a0a0}
+  .pill.on{color:#9dffb0;border-color:#3d7a4a}
+</style>
+</head>
+<body>
+<div class="menubar">
+  <button type="button" id="menuSettings" data-i18n="menuSettings">Einstellungen</button>
+  <button type="button" id="menuHelp" data-i18n="menuHelp">Hilfe</button>
+  <button type="button" id="menuUpdate" data-i18n="menuUpdate">Update</button>
+</div>
+<div class="wrap">
+  <div>
+    <h1>Fenix Display</h1>
+    <div class="sub"><span data-i18n="tagline">Desktop-Fenster über :8765 · Host/Client · Position/Zoom lokal gespeichert</span><br><span id="verLabel">Version 0.1.0</span></div>
+  </div>
+  <div class="tabs">
+    <button type="button" id="tabDisplays" class="on" data-i18n="tabDisplays">Displays</button>
+    <button type="button" id="tabLink" data-i18n="tabLink">Verbindung</button>
+  </div>
+  <div class="page" id="pageDisplays">
+  <div class="grid" id="checks"></div>
+  <label class="chk"><input type="checkbox" id="autoStart"/> <span data-i18n="autoStart">Beim Start automatisch öffnen</span></label>
+  <label class="chk"><input type="checkbox" id="showChrome"/> <span data-i18n="showChrome">Windows-Menü / Titelleiste anzeigen (alle Displays)</span></label>
+  <div class="row" style="width:100%">
+    <label style="flex:1"><span data-i18n="server">Server</span>
+      <input id="serverUrl" type="text" style="width:100%;min-width:220px" placeholder="http://127.0.0.1:8765"/>
+    </label>
+  </div>
+  <div class="row">
+    <label>Live
+      <select id="liveMode">
+        <option value="live_fenix" selected>Fenix LIVE</option>
+      </select>
+    </label>
+    <button class="primary" id="btnStart" data-i18n="btnStart">Auswahl starten</button>
+    <button id="btnServer" data-i18n="btnServer">Server starten</button>
+    <button id="btnAll" data-i18n="btnAll">Alle</button>
+    <button id="btnSave" data-i18n="btnSave">Speichern</button>
+    <button id="btnClose" data-i18n="btnClose">Fenster schließen</button>
+    <button id="btnPort" data-i18n="btnPort">Port 8765 freigeben</button>
+    <button id="btnUpdate" data-i18n="checkUpdate">Auf Updates prüfen</button>
+  </div>
+  <div class="hint lan" id="lanHint" data-i18n="lanHint">Andere PCs tragen die LAN-Adresse dieses PCs ein.</div>
+  <div class="hint" data-i18n="suitHint">Suit: PFD · ND · Upper ECAM · Lower ECAM · PFD FO · ND FO · ISIS · EFB Captain. Ctrl+Mausrad = Zoom.</div>
+  </div>
+  <div class="page" id="pageLink" style="display:none">
+    <div class="hint" data-i18n="linkHint">Sim-PC ist diese Main. Captain und FO wählen ihren Platz und tragen im Reiter Displays die Adresse des Sim-PCs ein. Grün = das Fenster hängt an der Main. Rot = nicht gekoppelt.</div>
+    <div class="row">
+      <label><span data-i18n="thisPc">Dieser PC</span>
+        <select id="seatRole">
+          <option value="sim" data-i18n="seatSim">Sim-PC</option>
+          <option value="captain">Captain</option>
+          <option value="fo">FO</option>
+        </select>
+      </label>
+    </div>
+    <div id="linkList" style="display:flex;flex-direction:column;gap:8px"></div>
+  </div>
+  <div class="status" id="status"></div>
+	</div>
+	<div class="pop" id="popSettings">
+		<div class="card">
+			<h2 data-i18n="menuSettings">Einstellungen</h2>
+			<p data-i18n="langHint">Sprache der Hauptseite.</p>
+			<div class="langrow">
+				<button type="button" id="langDe">Deutsch</button>
+				<button type="button" id="langEn">English</button>
+			</div>
+			<div style="margin-top:12px"><button type="button" class="ghost" data-close="popSettings" data-i18n="close">Schließen</button></div>
+		</div>
+	</div>
+	<div class="pop" id="popHelp">
+		<div class="card">
+			<h2 data-i18n="menuHelp">Hilfe</h2>
+			<p data-i18n="helpBody"></p>
+			<div style="margin-top:12px"><button type="button" class="ghost" data-close="popHelp" data-i18n="close">Schließen</button></div>
+		</div>
+	</div>
+	<div class="pop" id="popUpdate">
+		<div class="card">
+			<div class="tabs">
+				<button type="button" id="tabUpdatePane" class="on" data-i18n="tabUpdatePane">Update</button>
+				<button type="button" id="tabChangelog" data-i18n="tabChangelog">Änderungsprotokoll</button>
+			</div>
+			<div id="paneUpdate">
+				<p id="updateNow"></p>
+				<p id="updateResult" class="hint"></p>
+				<button type="button" id="btnCheckUpdate" data-i18n="checkUpdate">Auf Updates prüfen</button>
+			</div>
+			<div id="paneChangelog" class="loglist" style="display:none"></div>
+			<div style="margin-top:12px"><button type="button" class="ghost" data-close="popUpdate" data-i18n="close">Schließen</button></div>
+		</div>
+	</div>
+	<script>
+const I18N = {
+  de: {
+    menuSettings: "Einstellungen", menuHelp: "Hilfe", menuUpdate: "Update",
+    tagline: "Desktop-Fenster über :8765 · Host/Client · Position/Zoom lokal gespeichert",
+    tabDisplays: "Displays", tabLink: "Verbindung",
+    autoStart: "Beim Start automatisch öffnen",
+    showChrome: "Windows-Menü / Titelleiste anzeigen (alle Displays)",
+    server: "Server", btnStart: "Auswahl starten", btnServer: "Server starten",
+    btnAll: "Alle", btnSave: "Speichern", btnClose: "Fenster schließen",
+    btnPort: "Port 8765 freigeben", checkUpdate: "Auf Updates prüfen", close: "Schließen",
+    lanHint: "Andere PCs tragen die Adresse dieses PCs ein.",
+    suitHint: "Suit: PFD · ND · Upper ECAM · Lower ECAM · PFD FO · ND FO · ISIS · EFB Captain. Ctrl+Mausrad = Zoom.",
+    linkHint: "Sim-PC ist diese Main. Captain und FO wählen ihren Platz und tragen im Reiter Displays die Adresse des Sim-PCs ein. Grün = das Fenster hängt an der Main. Rot = nicht gekoppelt.",
+    thisPc: "Dieser PC", seatSim: "Sim-PC", langHint: "Sprache der Hauptseite.",
+    helpBody: "Designed by feltypaede.\nKein Capture, kein Popout, kein Glassout.\nAlles selbst gezeichnet.\nDie Daten kommen nur über Port und Server von Fenix.",
+    tabUpdatePane: "Update", tabChangelog: "Änderungsprotokoll",
+    versionLine: "Installierte Version {v}",
+    updateHint: "Nach der Installation schließt die Hauptseite und startet mit der neuen Version neu.",
+    loaded: "Layout geladen", loadedClient: "Layout geladen · Client",
+    started: "Gestartet: ", visible: "Sichtbar: ", none: "Keine Displays (Haken setzen)",
+    chromeOn: "Windows-Menü ein (alle Displays)", chromeOff: "Windows-Menü aus · randlos",
+    serverStarting: "Server wird gestartet …",
+    saved: "Auswahl + Server + Positionen gespeichert",
+    closed: "Display-Fenster geschlossen",
+    portBusy: "Port 8765 wird freigegeben … Windows-Abfrage mit Ja bestätigen",
+    portFail: "Freigabe fehlgeschlagen",
+    checking: "Suche nach einer neuen Version…",
+    checkFail: "Update-Check: ",
+    newer: "Version {v} wird installiert…",
+    updated: "Installiert: {v}. Die Hauptseite startet neu.",
+    changelogEmpty: "Noch keine Einträge.",
+    changelogPending: "wird installiert",
+    updateFail: "Update fehlgeschlagen: ",
+    current: "Aktuell ({v})",
+    linkDown: "Server nicht erreichbar. Auf dem Sim-PC „Server starten“.",
+    online: "verbunden", offline: "nicht verbunden",
+    seatSimStatus: "Dieser PC ist die Sim-Main",
+    seatOther: "Platz gespeichert — im Reiter Displays die Adresse des Sim-PCs eintragen"
+  },
+  en: {
+    menuSettings: "Settings", menuHelp: "Help", menuUpdate: "Update",
+    tagline: "Desktop windows via :8765 · host/client · position and zoom saved on this PC",
+    tabDisplays: "Displays", tabLink: "Connection",
+    autoStart: "Open automatically at start",
+    showChrome: "Show the Windows title bar on every display",
+    server: "Server", btnStart: "Start selection", btnServer: "Start server",
+    btnAll: "All", btnSave: "Save", btnClose: "Close windows",
+    btnPort: "Open port 8765", checkUpdate: "Check for updates", close: "Close",
+    lanHint: "Other PCs use this PC's address.",
+    suitHint: "Suite: PFD · ND · Upper ECAM · Lower ECAM · PFD FO · ND FO · ISIS · EFB Captain. Ctrl+mouse wheel = zoom.",
+    linkHint: "The sim PC is this main window. Captain and FO pick their seat and enter the sim PC address on the Displays tab. Green = the window is linked to the main. Red = not linked.",
+    thisPc: "This PC", seatSim: "Sim PC", langHint: "Language of the main window.",
+    helpBody: "Designed by feltypaede.\nNo capture, no popout, no glassout.\nEverything is drawn by us.\nData comes from Fenix only through the port and the server.",
+    tabUpdatePane: "Update", tabChangelog: "Changelog",
+    versionLine: "Installed version {v}",
+    updateHint: "After installation the main window closes and opens again on the new version.",
+    loaded: "Layout loaded", loadedClient: "Layout loaded · client",
+    started: "Started: ", visible: "Visible: ", none: "No displays (tick a box)",
+    chromeOn: "Windows title bar on (all displays)", chromeOff: "Windows title bar off",
+    serverStarting: "Starting the server …",
+    saved: "Selection, server and positions saved",
+    closed: "Display windows closed",
+    portBusy: "Opening port 8765 … confirm the Windows prompt",
+    portFail: "Could not open the port",
+    checking: "Looking for a new version…",
+    checkFail: "Update check: ",
+    newer: "Installing version {v}…",
+    updated: "Installed: {v}. The main window is restarting.",
+    changelogEmpty: "No entries yet.",
+    changelogPending: "will be installed",
+    updateFail: "Update failed: ",
+    current: "Up to date ({v})",
+    linkDown: "Server not reachable. Start the server on the sim PC.",
+    online: "connected", offline: "not connected",
+    seatSimStatus: "This PC is the sim main",
+    seatOther: "Seat saved — enter the sim PC address on the Displays tab"
+  }
+};
+let LANG = localStorage.getItem("fenixDisplayLang") === "en" ? "en" : "de";
+function t(key) {
+  const pack = I18N[LANG] || I18N.de;
+  return pack[key] != null ? pack[key] : (I18N.de[key] || key);
+}
+function applyLang() {
+  document.documentElement.lang = LANG === "en" ? "en" : "de";
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    el.textContent = t(el.getAttribute("data-i18n"));
+  });
+  const de = document.getElementById("langDe");
+  const en = document.getElementById("langEn");
+  if (de) de.classList.toggle("active", LANG === "de");
+  if (en) en.classList.toggle("active", LANG === "en");
+  const now = document.getElementById("updateNow");
+  if (now) now.textContent = t("versionLine").replace("{v}", window._appVersion || "0.1.0");
+  const hint = document.getElementById("updateResult");
+  if (hint && !hint.dataset.live) hint.textContent = t("updateHint");
+  if (typeof renderChangelog === "function") renderChangelog();
+}
+function setLang(lang) {
+  LANG = lang === "en" ? "en" : "de";
+  localStorage.setItem("fenixDisplayLang", LANG);
+  applyLang();
+}
+function openPop(id) { document.getElementById(id).classList.add("show"); }
+function closePop(id) { document.getElementById(id).classList.remove("show"); }
+document.getElementById("menuSettings").onclick = () => openPop("popSettings");
+document.getElementById("menuHelp").onclick = () => openPop("popHelp");
+document.getElementById("menuUpdate").onclick = () => { openPop("popUpdate"); loadChangelog(); };
+function showUpdatePane(which) {
+  const update = which === "update";
+  document.getElementById("paneUpdate").style.display = update ? "block" : "none";
+  document.getElementById("paneChangelog").style.display = update ? "none" : "flex";
+  document.getElementById("tabUpdatePane").classList.toggle("on", update);
+  document.getElementById("tabChangelog").classList.toggle("on", !update);
+  if (!update) loadChangelog();
+}
+document.getElementById("tabUpdatePane").onclick = () => showUpdatePane("update");
+document.getElementById("tabChangelog").onclick = () => showUpdatePane("changelog");
+function esc(s) {
+  return String(s || "").replace(/[&<>"]/g, (ch) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[ch]));
+}
+let _changelog = null;
+function renderChangelog() {
+  const box = document.getElementById("paneChangelog");
+  if (!box) return;
+  const entries = (_changelog && _changelog.entries) || [];
+  if (!entries.length) {
+    box.innerHTML = '<div class="hint">' + esc(t("changelogEmpty")) + "</div>";
+    return;
+  }
+  box.innerHTML = entries.map((entry) => {
+    const pack = (entry.items && (entry.items[LANG] || entry.items.de)) || [];
+    const lis = pack.map((line) => "<li>" + esc(line) + "</li>").join("");
+    const pending = entry.pending ? (" · " + esc(t("changelogPending"))) : "";
+    return '<div class="logver"><b>' + esc(entry.version) + '</b> <span class="hint">' + esc(entry.date || "") + pending + "</span><ul>" + lis + "</ul></div>";
+  }).join("");
+}
+async function loadChangelog() {
+  try {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.get_changelog) {
+      _changelog = await window.pywebview.api.get_changelog();
+    }
+  } catch (e) {}
+  renderChangelog();
+}
+document.getElementById("langDe").onclick = () => setLang("de");
+document.getElementById("langEn").onclick = () => setLang("en");
+document.querySelectorAll("[data-close]").forEach((btn) => {
+  btn.onclick = () => closePop(btn.getAttribute("data-close"));
+});
+async function loadVersion() {
+  let version = "0.1.0";
+  try {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.get_app_info) {
+      const info = await window.pywebview.api.get_app_info();
+      if (info && info.version) version = String(info.version);
+    }
+  } catch (e) {}
+  window._appVersion = version;
+  const label = document.getElementById("verLabel");
+  if (label) label.textContent = "Version " + version;
+  applyLang();
+}
+document.getElementById("btnCheckUpdate").onclick = async () => {
+  const box = document.getElementById("updateResult");
+  box.dataset.live = "1";
+  box.textContent = t("checking");
+  const r = await window.pywebview.api.check_updates();
+  if (!r || !r.ok) {
+    box.textContent = t("checkFail") + ((r && r.error) || "");
+    return;
+  }
+  if (r.newer) {
+    box.textContent = t("newer").replace("{v}", r.latest || "");
+    const u = await window.pywebview.api.apply_update();
+    box.textContent = u && u.ok
+      ? t("updated").replace("{v}", u.version || r.latest || "")
+      : (t("updateFail") + ((u && u.error) || ""));
+  } else {
+    box.textContent = t("current").replace("{v}", r.current || window._appVersion || "");
+  }
+};
+applyLang();
+const DUS = [
+  {id:"pfd", label:"PFD"},
+  {id:"nd", label:"ND"},
+  {id:"ewd", label:"Upper ECAM"},
+  {id:"sd", label:"Lower ECAM"},
+  {id:"pfdf", label:"PFD FO"},
+  {id:"ndf", label:"ND FO"},
+  {id:"isis", label:"ISIS"},
+  {id:"efbc", label:"EFB Captain"}
+];
+const checks = document.getElementById("checks");
+DUS.forEach(d => {
+  const lab = document.createElement("label");
+  lab.className = "chk";
+  lab.innerHTML = `<input type="checkbox" data-du="${d.id}" checked/> ${d.label}`;
+  checks.appendChild(lab);
+});
+
+async function loadCfg() {
+  if (!window.pywebview || !window.pywebview.api) return;
+  const cfg = await window.pywebview.api.get_config();
+  if (!cfg) return;
+  document.getElementById("autoStart").checked = !!cfg.autoStart;
+  document.getElementById("showChrome").checked = cfg.showChrome !== false;
+  document.getElementById("liveMode").value = cfg.liveMode || "live_fenix";
+  document.getElementById("serverUrl").value = cfg.serverUrl || "http://127.0.0.1:8765";
+  const seat = cfg.seat || "sim";
+  const seatEl = document.getElementById("seatRole");
+  if (seatEl) seatEl.value = seat;
+  const sel = new Set(cfg.selected || []);
+  document.querySelectorAll("input[data-du]").forEach(cb => {
+    cb.checked = sel.size ? sel.has(cb.getAttribute("data-du")) : true;
+  });
+  document.getElementById("status").textContent = cfg.clientMode ? t("loadedClient") : t("loaded");
+}
+
+function selectedIds() {
+  return [...document.querySelectorAll("input[data-du]:checked")].map(cb => cb.getAttribute("data-du"));
+}
+
+function serverUrlVal() {
+  return (document.getElementById("serverUrl").value || "").trim();
+}
+
+async function startSelected() {
+  const ids = selectedIds();
+  const liveMode = document.getElementById("liveMode").value;
+  const autoStart = document.getElementById("autoStart").checked;
+  const showChrome = document.getElementById("showChrome").checked;
+  await window.pywebview.api.save_selection(ids, autoStart, liveMode, showChrome, serverUrlVal());
+  if (window.pywebview.api.sync_displays) {
+    await window.pywebview.api.sync_displays(ids, liveMode);
+  } else {
+    await window.pywebview.api.open_displays(ids, liveMode);
+  }
+  document.getElementById("status").textContent = t("started") + (ids.join(", ") || "—");
+}
+
+async function syncFromChecks() {
+  if (!window.pywebview || !window.pywebview.api) return;
+  const ids = selectedIds();
+  const liveMode = document.getElementById("liveMode").value;
+  const autoStart = document.getElementById("autoStart").checked;
+  const showChrome = document.getElementById("showChrome").checked;
+  await window.pywebview.api.save_selection(ids, autoStart, liveMode, showChrome, serverUrlVal());
+  if (window.pywebview.api.sync_displays) {
+    await window.pywebview.api.sync_displays(ids, liveMode);
+  } else {
+    await window.pywebview.api.open_displays(ids, liveMode);
+  }
+  document.getElementById("status").textContent = ids.length
+    ? (t("visible") + ids.join(", "))
+    : t("none");
+}
+
+async function onChromeToggle() {
+  if (!window.pywebview || !window.pywebview.api) return;
+  const show = document.getElementById("showChrome").checked;
+  const ids = selectedIds();
+  const liveMode = document.getElementById("liveMode").value;
+  const autoStart = document.getElementById("autoStart").checked;
+  await window.pywebview.api.save_selection(ids, autoStart, liveMode, show, serverUrlVal());
+  if (window.pywebview.api.set_show_chrome) {
+    await window.pywebview.api.set_show_chrome(show, true);
+  } else if (ids.length) {
+    await window.pywebview.api.close_displays();
+    await window.pywebview.api.open_displays(ids, liveMode);
+  }
+  document.getElementById("status").textContent = show ? t("chromeOn") : t("chromeOff");
+}
+
+document.getElementById("btnStart").onclick = startSelected;
+document.getElementById("btnServer").onclick = async () => {
+  document.getElementById("status").textContent = t("serverStarting");
+  const r = await window.pywebview.api.start_server();
+  document.getElementById("status").textContent = (r && r.message) || "Server";
+};
+document.getElementById("btnAll").onclick = () => {
+  document.querySelectorAll("input[data-du]").forEach(cb => cb.checked = true);
+  syncFromChecks();
+};
+document.querySelectorAll("input[data-du]").forEach(cb => {
+  cb.addEventListener("change", syncFromChecks);
+});
+document.getElementById("showChrome").addEventListener("change", onChromeToggle);
+document.getElementById("btnSave").onclick = async () => {
+  await window.pywebview.api.save_selection(
+    selectedIds(),
+    document.getElementById("autoStart").checked,
+    document.getElementById("liveMode").value,
+    document.getElementById("showChrome").checked,
+    serverUrlVal()
+  );
+  document.getElementById("status").textContent = t("saved");
+};
+document.getElementById("btnClose").onclick = async () => {
+  await window.pywebview.api.close_displays();
+  document.getElementById("status").textContent = t("closed");
+};
+document.getElementById("btnPort").onclick = async () => {
+  document.getElementById("status").textContent = t("portBusy");
+  const r = await window.pywebview.api.open_lan_port();
+  document.getElementById("status").textContent = (r && r.message) || t("portFail");
+};
+document.getElementById("btnUpdate").onclick = async () => {
+  document.getElementById("status").textContent = t("checking");
+  const r = await window.pywebview.api.check_updates();
+  if (!r || !r.ok) {
+    document.getElementById("status").textContent = t("checkFail") + ((r && r.error) || "");
+    return;
+  }
+  if (r.newer) {
+    document.getElementById("status").textContent = t("newer").replace("{v}", r.latest || "");
+    const u = await window.pywebview.api.apply_update();
+    document.getElementById("status").textContent = u && u.ok
+      ? t("updated").replace("{v}", u.version || r.latest || "")
+      : (t("updateFail") + ((u && u.error) || ""));
+  } else {
+    document.getElementById("status").textContent = t("current").replace("{v}", r.current || "");
+  }
+};
+
+function showTab(which) {
+  const displays = which === "displays";
+  document.getElementById("pageDisplays").style.display = displays ? "flex" : "none";
+  document.getElementById("pageLink").style.display = displays ? "none" : "flex";
+  document.getElementById("tabDisplays").classList.toggle("on", displays);
+  document.getElementById("tabLink").classList.toggle("on", !displays);
+  if (!displays) refreshLinks();
+}
+
+function renderLinks(data) {
+  const box = document.getElementById("linkList");
+  const seats = (data && data.seats) || [];
+  if (!seats.length) {
+    box.innerHTML = '<div class="hint">' + t("linkDown") + '</div>';
+    return;
+  }
+  box.innerHTML = seats.map(seat => {
+    const panels = (seat.panels || []).map(p =>
+      `<span class="pill${p.coupled ? " on" : ""}"><span class="dot${p.coupled ? " on" : ""}"></span>${p.label}</span>`
+    ).join("");
+    const who = seat.name ? (" · " + seat.name) : "";
+    const state = seat.online ? t("online") : t("offline");
+    return `<div class="seat"><div class="head"><span><span class="dot${seat.online ? " on" : ""}"></span>${seat.label}${who}</span><span class="hint">${state}</span></div>${panels ? `<div class="panels">${panels}</div>` : ""}</div>`;
+  }).join("");
+}
+
+async function refreshLinks() {
+  if (!window.pywebview || !window.pywebview.api || !window.pywebview.api.link_status) return;
+  try {
+    renderLinks(await window.pywebview.api.link_status());
+  } catch (e) {
+    renderLinks(null);
+  }
+}
+
+document.getElementById("tabDisplays").onclick = () => showTab("displays");
+document.getElementById("tabLink").onclick = () => showTab("link");
+document.getElementById("seatRole").addEventListener("change", async () => {
+  if (!window.pywebview || !window.pywebview.api || !window.pywebview.api.set_seat) return;
+  const role = document.getElementById("seatRole").value;
+  const r = await window.pywebview.api.set_seat(role);
+  if (r && r.serverUrl) document.getElementById("serverUrl").value = r.serverUrl;
+  document.getElementById("status").textContent = role === "sim" ? t("seatSimStatus") : t("seatOther");
+  refreshLinks();
+});
+
+window.addEventListener("pywebviewready", () => { loadCfg(); loadVersion(); loadChangelog(); });
+setTimeout(loadCfg, 400);
+setInterval(refreshLinks, 2000);
+</script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.cursor/
+tools/launcher/layout.json
+tools/launcher/updater.json
+data/
+rmp_arduino_bridge/
+installer/
+later/
+*.zip
+*.blend
+*.blend1

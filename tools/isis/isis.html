@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="en" translate="no" class="notranslate">
+<head>
+<meta charset="utf-8"/>
+<meta name="google" content="notranslate"/>
+<title>MyOwnA320 — ISIS</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Consolas","Lucida Console",monospace}
+#root{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center}
+svg{width:min(100vw,100vh);height:min(100vw,100vh);background:#000;will-change:opacity}
+#blackout{position:absolute;inset:0;background:#000;color:#0f6;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;z-index:20;letter-spacing:.12em}
+#blackout .w{font-size:36px;font-weight:700}
+#selftest{position:absolute;inset:0;background:#000;color:#0f0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;z-index:21;font-size:22px}
+@keyframes bugBlink{50%{opacity:0}}
+.bug-sel{animation:bugBlink 1s step-end infinite}
+#rst-flash{position:absolute;inset:0;display:none;align-items:center;justify-content:center;z-index:16;pointer-events:none;color:#ffcc00;font-size:28px;font-weight:700;letter-spacing:.14em;text-shadow:0 0 12px #000}
+#att-flag{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);display:none;align-items:center;justify-content:center;z-index:30;pointer-events:none;color:#ff2a2a;font-size:42px;font-weight:700;letter-spacing:.18em;border:3px solid #ff2a2a;padding:6px 18px;background:#000}
+</style>
+</head>
+<body translate="no" class="notranslate">
+<div id="root">
+  <div id="blackout"></div>
+  <div id="selftest">SELF TEST IN PROGRESS<div id="st-sec">40</div></div>
+  <div id="rst-flash">ATT RST</div>
+  <div id="att-flag">ATT</div>
+  <!-- Fenix ISIS LCD — rectangular AI, pitch clipped under bank, stepped ALT window -->
+  <svg id="isis-svg" viewBox="0 0 520 520" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <clipPath id="aiClip"><rect x="70" y="42" width="380" height="408"/></clipPath>
+      <clipPath id="pitchClip"><rect x="148" y="78" width="224" height="340"/></clipPath>
+      <clipPath id="bankClip"><rect x="148" y="42" width="224" height="120"/></clipPath>
+      <clipPath id="spdClip"><rect x="70" y="42" width="78" height="408"/></clipPath>
+      <clipPath id="altClip"><rect x="372" y="42" width="88" height="408"/></clipPath>
+      <clipPath id="altDrumClip"><rect x="378" y="216" width="86" height="60"/></clipPath>
+    </defs>
+    <rect width="520" height="520" fill="#000"/>
+    <text id="bugs-lab" x="36" y="26" fill="#bdbdbd" font-size="15" font-weight="700">BUGS</text>
+    <text id="ls-lab" x="484" y="26" text-anchor="end" fill="#bdbdbd" font-size="15" font-weight="700">LS</text>
+
+    <g clip-path="url(#aiClip)">
+      <g id="att-move">
+        <rect x="-900" y="-1400" width="2600" height="1648" fill="#0077c8"/>
+        <rect x="-900" y="248" width="2600" height="1800" fill="#8a5726"/>
+        <line x1="-900" y1="248" x2="1700" y2="248" stroke="#fff" stroke-width="2.5"/>
+      </g>
+    </g>
+    <g clip-path="url(#pitchClip)">
+      <g id="att-pitch"><g id="pitch-lines"></g></g>
+    </g>
+
+    <g clip-path="url(#bankClip)">
+      <g id="bank-scale" fill="none" stroke="#fff" stroke-width="2"></g>
+      <polygon id="bank-ptr" points="260,50 251,68 269,68" fill="#fff"/>
+    </g>
+
+    <g id="ac-sym" fill="#ffcc00" stroke="#ffcc00" stroke-width="0">
+      <path d="M148 248 H214 V256 H156 V272 H148 Z"/>
+      <path d="M372 248 H306 V256 H364 V272 H372 Z"/>
+      <rect x="252" y="240" width="16" height="16"/>
+    </g>
+
+    <g id="ls-scales" style="display:none">
+      <g id="loc-scale" fill="#fff">
+        <rect x="176" y="400" width="3" height="10"/>
+        <rect x="210" y="400" width="3" height="10"/>
+        <rect x="244" y="400" width="3" height="10"/>
+        <rect x="273" y="400" width="3" height="10"/>
+        <rect x="307" y="400" width="3" height="10"/>
+        <rect x="341" y="400" width="3" height="10"/>
+        <polygon id="loc-diamond" points="260,392 268,405 260,418 252,405" fill="#ffcc00"/>
+      </g>
+      <g id="gs-scale" fill="#fff">
+        <rect x="348" y="148" width="10" height="3"/>
+        <rect x="348" y="182" width="10" height="3"/>
+        <rect x="348" y="216" width="10" height="3"/>
+        <rect x="348" y="245" width="10" height="3"/>
+        <rect x="348" y="279" width="10" height="3"/>
+        <rect x="348" y="313" width="10" height="3"/>
+        <polygon id="gs-diamond" points="340,248 353,240 366,248 353,256" fill="#ffcc00"/>
+      </g>
+    </g>
+
+    <rect x="70" y="42" width="78" height="408" fill="rgba(0,0,0,0.62)"/>
+    <g clip-path="url(#spdClip)"><g id="spd-tape"></g></g>
+    <g id="bugs-marks"></g>
+    <polygon id="spd-trend" points="148,248 164,232 164,264" fill="#ffcc00" style="display:none"/>
+    <rect x="74" y="226" width="66" height="44" fill="#000" stroke="#fff" stroke-width="1.6"/>
+    <text id="spd" x="107" y="256" text-anchor="middle" fill="#fff" font-size="26" font-weight="700">---</text>
+
+    <rect x="372" y="42" width="88" height="408" fill="rgba(0,0,0,0.62)"/>
+    <g clip-path="url(#altClip)"><g id="alt-tape"></g></g>
+    <path id="alt-win"
+      d="M378,218 L404,218 L404,214 L462,214 L462,278 L404,278 L404,274 L378,274 Z"
+      fill="#000" stroke="#ffcc00" stroke-width="2.2"/>
+    <g clip-path="url(#altDrumClip)">
+      <text id="alt-hi" x="391" y="254" text-anchor="middle" fill="#00ff00" font-size="17" font-weight="700">00</text>
+      <g id="alt-lo-roll">
+        <text id="alt-lo" x="434" y="256" text-anchor="middle" fill="#00ff00" font-size="28" font-weight="700">000</text>
+      </g>
+    </g>
+    <polygon points="372,248 382,238 382,258" fill="#ffcc00"/>
+
+    <rect id="baro-box" x="214" y="462" width="92" height="36" fill="none" stroke="#ffcc00" stroke-width="2" style="display:none"/>
+    <text id="baro" x="260" y="488" text-anchor="middle" fill="#00e5ff" font-size="30" font-weight="700">1013</text>
+    <text id="att-lab" x="36" y="510" fill="#777" font-size="13" font-weight="700">ATT</text>
+    <text id="rst-lab" x="484" y="510" text-anchor="end" fill="#777" font-size="13" font-weight="700">RST</text>
+    <g id="bug-page" style="display:none"></g>
+  </svg>
+</div>
+<script>
+(function(){
+  function serverBase(){
+    try{
+      const qs=new URLSearchParams(location.search||"");
+      const s=(qs.get("server")||"").replace(/\/$/,"");
+      if(s) return s;
+    }catch(e){}
+    if(location.origin && location.origin!=="null" && /^https?:/i.test(location.protocol||""))
+      return location.origin;
+    return "http://127.0.0.1:8765";
+  }
+  const BASE=serverBase();
+  const PX=4.8;
+  const CX=260, CY=248;
+
+  /* cache DOM refs once */
+  const el={
+    svg:document.getElementById("isis-svg"),
+    attMove:document.getElementById("att-move"),
+    attPitch:document.getElementById("att-pitch"),
+    bankPtr:document.getElementById("bank-ptr"),
+    spdTape:document.getElementById("spd-tape"),
+    altTape:document.getElementById("alt-tape"),
+    spd:document.getElementById("spd"),
+    altHi:document.getElementById("alt-hi"),
+    altLo:document.getElementById("alt-lo"),
+    baro:document.getElementById("baro"),
+    baroBox:document.getElementById("baro-box"),
+    lsLab:document.getElementById("ls-lab"),
+    bugsLab:document.getElementById("bugs-lab"),
+    lsScales:document.getElementById("ls-scales"),
+    locDia:document.getElementById("loc-diamond"),
+    gsDia:document.getElementById("gs-diamond"),
+    spdTrend:document.getElementById("spd-trend"),
+    bugsMarks:document.getElementById("bugs-marks"),
+    bugPage:document.getElementById("bug-page"),
+    rstFlash:document.getElementById("rst-flash"),
+    attLab:document.getElementById("att-lab"),
+    rstLab:document.getElementById("rst-lab"),
+    bo:document.getElementById("blackout"),
+    stEl:document.getElementById("selftest"),
+    stSec:document.getElementById("st-sec"),
+    attFlag:document.getElementById("att-flag"),
+  };
+
+  const pitchLines=document.getElementById("pitch-lines");
+  for(let p=-40;p<=40;p+=5){
+    if(p===0) continue;
+    const y=CY - p*PX;
+    const major=Math.abs(p)%10===0;
+    const w=major?48:28;
+    const l=document.createElementNS("http://www.w3.org/2000/svg","line");
+    l.setAttribute("x1",CX-w); l.setAttribute("x2",CX+w);
+    l.setAttribute("y1",y); l.setAttribute("y2",y);
+    l.setAttribute("stroke","#fff"); l.setAttribute("stroke-width",major?"2.2":"1.3");
+    pitchLines.appendChild(l);
+    if(major){
+      [-1,1].forEach((side)=>{
+        const t=document.createElementNS("http://www.w3.org/2000/svg","text");
+        t.setAttribute("x",CX+side*(w+7));
+        t.setAttribute("y",y+5);
+        t.setAttribute("text-anchor",side<0?"end":"start");
+        t.setAttribute("fill","#fff"); t.setAttribute("font-size","13");
+        t.textContent=String(Math.abs(p));
+        pitchLines.appendChild(t);
+      });
+    }
+  }
+
+  const bank=document.getElementById("bank-scale");
+  [-60,-45,-30,-20,-10,10,20,30,45,60].forEach((deg)=>{
+    const a=(deg-90)*Math.PI/180;
+    const r0=190, r1=Math.abs(deg)%30===0?206:200;
+    const ln=document.createElementNS("http://www.w3.org/2000/svg","line");
+    ln.setAttribute("x1",CX+Math.cos(a)*r0); ln.setAttribute("y1",CY+Math.sin(a)*r0);
+    ln.setAttribute("x2",CX+Math.cos(a)*r1); ln.setAttribute("y2",CY+Math.sin(a)*r1);
+    bank.appendChild(ln);
+  });
+
+  /* lighter tapes — fewer nodes = less transform cost */
+  function fillSpdTape(g){
+    g.innerHTML="";
+    for(let v=0;v<=400;v+=10){
+      const y=CY - v*3.4;
+      const major=v%20===0;
+      const ln=document.createElementNS("http://www.w3.org/2000/svg","line");
+      ln.setAttribute("x1",148); ln.setAttribute("x2",major?124:134);
+      ln.setAttribute("y1",y); ln.setAttribute("y2",y);
+      ln.setAttribute("stroke","#fff"); ln.setAttribute("stroke-width",major?"2":"1");
+      g.appendChild(ln);
+      if(major){
+        const t=document.createElementNS("http://www.w3.org/2000/svg","text");
+        t.setAttribute("x",120); t.setAttribute("y",y+5);
+        t.setAttribute("text-anchor","end"); t.setAttribute("fill","#fff"); t.setAttribute("font-size","15");
+        t.textContent=String(v);
+        g.appendChild(t);
+      }
+    }
+  }
+  function fillAltTape(g){
+    g.innerHTML="";
+    for(let v=0;v<=45000;v+=100){
+      const y=CY - v*0.34;
+      const major=v%500===0;
+      const ln=document.createElementNS("http://www.w3.org/2000/svg","line");
+      ln.setAttribute("x1",372); ln.setAttribute("x2",major?396:386);
+      ln.setAttribute("y1",y); ln.setAttribute("y2",y);
+      ln.setAttribute("stroke","#fff"); ln.setAttribute("stroke-width",major?"2":"1");
+      g.appendChild(ln);
+      if(major){
+        const t=document.createElementNS("http://www.w3.org/2000/svg","text");
+        t.setAttribute("x",400); t.setAttribute("y",y+5);
+        t.setAttribute("text-anchor","start"); t.setAttribute("fill","#fff"); t.setAttribute("font-size","13");
+        t.textContent=String(Math.round(v/100)).padStart(3,"0");
+        g.appendChild(t);
+      }
+    }
+  }
+  fillSpdTape(el.spdTape);
+  fillAltTape(el.altTape);
+
+  let ws=null;
+  let state={
+    coldDark:true, acLive:false, selfTest:false, selfLeft:0, extPb:false, attOk:false,
+    bat1:false, bat2:false, apuGen:false, gen1:false, gen2:false, ready:false,
+    prevIas:0, pitch:0, bank:0, ias:0, alt:0, qnh:1013, std:false, ls:false, bugs:false,
+    bugSpeeds:[], brightness:0.85, plus:false, minus:false, rst:false,
+    locDev:0, gsDev:0, hasLoc:false, hasGs:false
+  };
+  let _prevExt=null;
+  let _prevPower=null;
+  let _selfTok=null;
+  let _dirty=false;
+  let _raf=0;
+  let _lastBugsKey="";
+  const _gateKey="myown_isis_selftest_v2";
+  function gateRead(){ try{return JSON.parse(localStorage.getItem(_gateKey)||"{}");}catch(e){return{};} }
+  function gateWrite(o){ try{localStorage.setItem(_gateKey,JSON.stringify(o));}catch(e){} }
+
+  function wsUrl(){
+    try{
+      const u=new URL(BASE);
+      const du=new URLSearchParams(location.search).get("du")||"";
+      const q=du?("&du="+encodeURIComponent(du)):"";
+      return (u.protocol==="https:"?"wss:":"ws:")+"//"+u.host+"/ws/live?aircraft=fenix"+q;
+    }catch(e){
+      const du=new URLSearchParams(location.search).get("du")||"";
+      const q=du?("&du="+encodeURIComponent(du)):"";
+      return (location.protocol==="https:"?"wss:":"ws:")+"//"+location.host+"/ws/live?aircraft=fenix"+q;
+    }
+  }
+
+  function connect(){
+    if(ws) try{ws.close();}catch(e){}
+    ws=new WebSocket(wsUrl());
+    ws.binaryType="arraybuffer";
+    ws.onmessage=(ev)=>{
+      try{
+        const j=JSON.parse(typeof ev.data==="string"?ev.data:"");
+        apply(j.data||j);
+      }catch(e){}
+    };
+    ws.onclose=()=>setTimeout(connect,1200);
+  }
+
+  function scheduleRender(){
+    if(_dirty) return;
+    _dirty=true;
+    _raf=requestAnimationFrame(()=>{ _dirty=false; render(); });
+  }
+
+  function apply(d){
+    if(!d) return;
+    const is=(d.isis && typeof d.isis==="object")?d.isis:{};
+    const extPb=!!(d.extPwrPb || d.extOnLamp || is.extPwrPb);
+    if(d.apuGen!=null) state.apuGen=!!d.apuGen;
+    if(d.gen1!=null) state.gen1=!!d.gen1;
+    if(d.gen2!=null) state.gen2=!!d.gen2;
+    if(d.bat1!=null) state.bat1=!!d.bat1;
+    if(d.bat2!=null) state.bat2=!!d.bat2;
+    if(d.panelIrsReady!=null) state.ready=!!d.panelIrsReady;
+    const engAc=!!(state.apuGen || state.gen1 || state.gen2);
+    const bats=!!(state.bat1 || state.bat2);
+    const powerOn=extPb || engAc || bats || !!state.ready;
+    state.batOn=bats;
+    state.extPb=extPb;
+    state.attOk=d.attValid===true;
+    const token=Number(d.selfTestToken);
+    if(powerOn){
+      const darkFor=state._darkAt ? (Date.now()-state._darkAt) : 0;
+      state._darkAt=0;
+      state.coldDark=false; state.acLive=true;
+      /* Fenix ISIS shows SELF TEST when it comes up from dark, same as the DUs. */
+      if(darkFor>=400 && !engAc){
+        state.selfTest=true; state.selfLeft=40000;
+      } else if(extPb && Number.isFinite(token) && _selfTok!=null && token>_selfTok && !engAc){
+        state.selfTest=true; state.selfLeft=40000;
+      }
+      if(Number.isFinite(token)){
+        if(_selfTok==null) _selfTok=token;
+        else if(token>_selfTok) _selfTok=token;
+      }
+    } else {
+      if(!state._darkAt) state._darkAt=Date.now();
+      state.coldDark=true; state.acLive=false;
+      state.selfTest=false; state.selfLeft=0;
+    }
+    state.pitch=Number(d.pitch!=null?d.pitch:(is.pitch!=null?is.pitch:0))||0;
+    state.bank=Number(d.bank!=null?d.bank:(is.bank!=null?is.bank:0))||0;
+    state.ias=Number(d.ias!=null?d.ias:(is.ias!=null?is.ias:0))||0;
+    /* Only the ISIS baro altitude. Captain d.alt must not replace it on the next frame. */
+    if(is.alt!=null && Number.isFinite(Number(is.alt))){
+      const next=Math.round(Number(is.alt));
+      if(state._altShown==null || Math.abs(next-state._altShown)>=2) state._altShown=next;
+      state.alt=state._altShown;
+    }
+    if(is.qnh!=null && Number(is.qnh)>0) state.qnh=Number(is.qnh);
+    else if(d.isisQnh!=null && Number(d.isisQnh)>0) state.qnh=Number(d.isisQnh);
+    else if(d.qnh!=null) state.qnh=Number(d.qnh);
+    state.std = is.std!=null ? !!is.std : (d.isisStd!=null ? !!d.isisStd : !!(d.std || d.baroStd));
+    state.ls = is.ls!=null ? !!is.ls : (d.isisLs!=null ? !!d.isisLs : false);
+    state.bugs = is.bugs!=null ? !!is.bugs : !!d.isisBugs;
+    state.bugSpeeds = Array.isArray(is.bugSpeeds) ? is.bugSpeeds : [];
+    state.bugSel = Number.isFinite(Number(is.bugSel)) ? Number(is.bugSel) : 5;
+    state.bugVal = Array.isArray(is.bugVal) ? is.bugVal.slice(0, 6) : [0,0,0,0,0,0];
+    state.bugOn = Array.isArray(is.bugOn) ? is.bugOn.slice(0, 6) : [false,false,false,false,false,false];
+    state.brightness = Number(is.brightness!=null?is.brightness:(d.isisBrightness!=null?d.isisBrightness:state.brightness));
+    if(!Number.isFinite(state.brightness)) state.brightness=0.85;
+    state.plus = !!is.plus;
+    state.minus = !!is.minus;
+    state.rst = !!is.rst;
+    state.locDev = Number(is.locDev!=null?is.locDev:d.locDev)||0;
+    state.gsDev = Number(is.gsDev!=null?is.gsDev:d.gsDev)||0;
+    state.hasLoc = is.hasLoc!=null ? !!is.hasLoc : !!d.hasLoc;
+    state.hasGs = is.hasGs!=null ? !!is.hasGs : !!d.hasGs;
+    scheduleRender();
+  }
+
+  function svgEl(tag, attrs){
+    const n=document.createElementNS("http://www.w3.org/2000/svg", tag);
+    if(attrs) for(const k in attrs) n.setAttribute(k, attrs[k]);
+    return n;
+  }
+  function renderBugs(){
+    const key=(state.bugs?"1":"0")+"|"+state.bugSel+"|"+(state.bugVal||[]).join(",")+"|"+(state.bugOn||[]).map(v=>v?"1":"0").join("")+"|"+(state.bugSpeeds||[]).join(",")+"|"+Math.round(state.ias);
+    if(key===_lastBugsKey) return;
+    _lastBugsKey=key;
+    el.bugsMarks.innerHTML="";
+    el.bugPage.innerHTML="";
+    el.bugPage.style.display = state.bugs ? "block" : "none";
+    if(!state.bugs){
+      (state.bugOn||[]).forEach((on, idx)=>{
+        if(!on || idx<2) return;
+        const spd=Number(state.bugVal[idx]||0);
+        if(spd<30) return;
+        const y=CY - spd*3.4 + state.ias*3.4;
+        if(y<42||y>450) return;
+        const mk=svgEl("polygon", {points:"148,"+y+" 160,"+(y-7)+" 160,"+(y+7), fill:"#00e5ff"});
+        el.bugsMarks.appendChild(mk);
+      });
+      return;
+    }
+    /* Fenix/FBW ISIS bug setup page replaces the horizon. */
+    const page=el.bugPage;
+    page.appendChild(svgEl("rect", {x:0, y:0, width:520, height:520, fill:"#000"}));
+    const T=(x,y,text,fill,size,anchor)=>{
+      const t=svgEl("text", {x:x, y:y, fill:fill||"#fff", "font-size":size||22, "text-anchor":anchor||"start", "font-weight":"700"});
+      t.textContent=text;
+      page.appendChild(t);
+    };
+    T(60, 60, "EXIT↑", "#00e5ff", 22);
+    T(260, 60, "BUGS", "#fff", 22, "middle");
+    T(150, 100, "SPD", "#fff", 20, "middle");
+    T(345, 100, "ALT", "#fff", 20, "middle");
+    T(196, 126, "(+)", "#fff", 16);
+    T(110, 180, "(-)", "#fff", 16);
+    page.appendChild(svgEl("path", {d:"M150 136 v225 h195 v-225z", fill:"none", stroke:"#fff", "stroke-width":"1.6"}));
+    const spdRows=[[5,150],[4,225],[3,300],[2,375]];
+    const altRows=[[0,225],[1,300]];
+    function box(idx, x, y, digits, width){
+      const on=!!(state.bugOn&&state.bugOn[idx]);
+      const val=Math.max(0, Math.round(Number((state.bugVal&&state.bugVal[idx])||0)));
+      const sel=idx===state.bugSel;
+      if(!on) T(idx>=2?35:409, y, "OFF", "#fff", 18);
+      const r=svgEl("rect", {
+        x:x-width/2, y:y-34, width:width, height:40,
+        fill:"#000", stroke:"#fff", "stroke-width": sel?"3":"1.6"
+      });
+      if(sel) r.setAttribute("class", "bug-sel");
+      page.appendChild(r);
+      T(x, y, String(val).padStart(digits, "0"), "#fff", 22, "middle");
+    }
+    spdRows.forEach(([idx,y])=>box(idx, 150, y, 3, 75));
+    altRows.forEach(([idx,y])=>box(idx, 344, y, 5, 108));
+    T(170, 450, "SET/SELECT→", "#00e5ff", 20);
+  }
+
+  function render(){
+    const powered=!state.coldDark && state.acLive;
+    el.bo.style.display=powered?"none":"flex";
+    if(state.selfTest && powered){
+      el.stEl.style.display="flex";
+      el.stSec.textContent=String(Math.max(0,Math.ceil(state.selfLeft/1000)));
+    } else el.stEl.style.display="none";
+    const attFlagOn=powered && !state.selfTest && !state.attOk && !state.bugs;
+    if(el.attFlag) el.attFlag.style.display=attFlagOn?"flex":"none";
+    if(el.attMove) el.attMove.style.display=attFlagOn?"none":"";
+    if(el.attPitch) el.attPitch.style.display=attFlagOn?"none":"";
+    if(el.bankPtr) el.bankPtr.style.display=attFlagOn?"none":"";
+    if(!powered || state.selfTest){
+      el.svg.style.opacity="0";
+      el.bugPage.style.display="none";
+      if(el.attFlag) el.attFlag.style.display="none";
+      return;
+    }
+
+    /* brightness dimming (Fenix N_DISPLAY_BRIGHTNESS_STANDBY) */
+    const b=Math.max(0.08, Math.min(1, state.brightness));
+    el.svg.style.opacity=String(0.25 + 0.75*b);
+
+    const attXf="rotate("+(Number(state.bank))+" "+CX+" "+CY+") translate(0 "+(state.pitch*PX)+")";
+    el.attMove.setAttribute("transform", attXf);
+    el.attPitch.setAttribute("transform", attXf);
+    el.bankPtr.setAttribute("transform","rotate("+(Number(state.bank))+" "+CX+" "+CY+")");
+
+    el.spdTape.setAttribute("transform","translate(0 "+(state.ias*3.4)+")");
+    el.altTape.setAttribute("transform","translate(0 "+(state.alt*0.34)+")");
+
+    const iasOk=state.ias>30;
+    el.spd.textContent=iasOk?String(Math.round(state.ias)):"---";
+    const a=Math.max(0, Math.round(state.alt));
+    el.altHi.textContent=String(Math.floor(a/1000)).padStart(2,"0");
+    el.altLo.textContent=String(a%1000).padStart(3,"0");
+    renderBugs();
+
+    const dIas=state.ias-state.prevIas;
+    state.prevIas=state.ias;
+    if(iasOk && Math.abs(dIas)>0.08){
+      el.spdTrend.style.display="block";
+      el.spdTrend.setAttribute("transform","translate(0,"+Math.max(-48,Math.min(48,-dIas*22))+")");
+    } else el.spdTrend.style.display="none";
+
+    if(state.std){
+      el.baro.textContent="STD";
+      el.baro.setAttribute("fill","#ffcc00");
+      el.baroBox.style.display="block";
+    } else {
+      el.baro.textContent=String(Math.round(state.qnh));
+      el.baro.setAttribute("fill","#00e5ff");
+      el.baroBox.style.display="none";
+    }
+
+    el.lsLab.setAttribute("fill", state.ls ? "#00ff00" : "#bdbdbd");
+    el.bugsLab.setAttribute("fill", state.bugs ? "#00ff00" : "#bdbdbd");
+    if(state.plus) el.bugsLab.setAttribute("fill", "#ffcc00");
+    if(state.minus) el.bugsLab.setAttribute("fill", "#00e5ff");
+    el.lsScales.style.display = state.ls ? "block" : "none";
+    if(state.ls){
+      const locX = 260 + Math.max(-84, Math.min(84, state.locDev * 84));
+      el.locDia.setAttribute("points", locX+",392 "+(locX+8)+",405 "+locX+",418 "+(locX-8)+",405");
+      el.locDia.setAttribute("fill", state.hasLoc ? "#ffcc00" : "#888");
+      const gsY = 248 - Math.max(-84, Math.min(84, state.gsDev * 84));
+      el.gsDia.setAttribute("points", "340,"+gsY+" 353,"+(gsY-8)+" 366,"+gsY+" 353,"+(gsY+8));
+      el.gsDia.setAttribute("fill", state.hasGs ? "#ffcc00" : "#888");
+    }
+
+    if(state.rst){
+      el.rstFlash.style.display="flex";
+      el.attLab.setAttribute("fill","#ffcc00");
+      el.rstLab.setAttribute("fill","#ffcc00");
+    } else {
+      el.rstFlash.style.display="none";
+      el.attLab.setAttribute("fill","#777");
+      el.rstLab.setAttribute("fill","#777");
+    }
+  }
+
+  setInterval(()=>{
+    if(state.selfTest){
+      state.selfLeft-=200;
+      if(state.selfLeft<=0){ state.selfTest=false; state.selfLeft=0; }
+      scheduleRender();
+    }
+  },200);
+
+  window.addEventListener("wheel",(ev)=>{ if(ev.ctrlKey) ev.preventDefault(); },{passive:false});
+
+  connect();
+  /* one-shot bootstrap only — live path is WS @ ~100Hz coalesced via rAF */
+  fetch(BASE+"/api/live/state?aircraft=fenix").then(r=>r.json()).then(j=>{ if(j&&j.data) apply(j.data); }).catch(()=>{});
+})();
+</script>
+</body>
+</html>

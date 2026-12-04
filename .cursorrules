@@ -1,0 +1,34 @@
+# MyOwnA320 — verbindliche Agent-Arbeitsregeln
+
+Diese Regeln gelten ab sofort für alle Aufgaben in diesem Projekt.
+
+## 1. Keine Handarbeit in Blender voraussetzen
+
+- Der User zeichnet und modelliert NICHT manuell in Blender.
+- Alle 3D-Anpassungen (Skalierung, Ausrichtung, UV-Mapping, Material-Zuweisungen für `$`-Displays, neue Geometrien wie Rückwände/Türen, Zusammenfügen von `.blend`/`.gltf`-Teilen) MÜSSEN immer vollautomatisch über Blender-Python-Skripte laufen:
+  - `blender --background --python …`
+- Der Agent führt diese Skripte selbst aus; keine manuellen Blender-UI-Schritte vom User verlangen.
+
+## 2. Offizieller MSFS 2024 Build- & Export-Standard
+
+- Alle 3D-Modelle strikt nach MSFS-2024-Standard:
+  - Meter-Skalierung
+  - korrektes glTF-/MSFS-Koordinatensystem
+  - MSFS-kompatible PBR-Materialien
+  - Asobo-Erweiterungen wo nötig (`ASOBO_asset_optimized`, `ASOBO_normal_map_convention`, …)
+- Export/Validierung immer über das offizielle Package Tool:
+  - `C:\MSFS 2024 SDK\Tools\bin\fspackagetool.exe`
+- Ziel: keine stillschweigend unsichtbaren Meshes im Simulator.
+
+## 3. Saubere Trennung der Pakete (kein Vermischen mit FBW/Fenix)
+
+- Am eigenständigen Projekt `MyOwnA320` niemals ungefragt alte FlyByWire- oder Fenix-Dateien zurückkopieren.
+- Kein stilles Wiederherstellen von `custom-aircraft` / FBW-Meshes als „Schnellfix“, außer der User fordert das ausdrücklich.
+- Bei CC-BY-Modellen (z. B. Sketchfab `davidmarton1987`) Credits immer in `manifest.json` und `README.md` beibehalten.
+
+## 4. Direkter Deploy & Testbereitschaft
+
+- Nach jeder inhaltlichen Änderung:
+  1. `layout.json` aktualisieren
+  2. Paket direkt nach `Community2024\my-own-a320` deployen
+  3. dem User kurz und klar sagen, was im Simulator getestet werden kann

@@ -6285,8 +6285,9 @@ function mount(tag, hostId, tplId){
 		this._updateFooter();
 		/* Page change draws at once. BLEED and PRESS follow every display frame, like PFD/ND. */
 		const now = performance.now();
-		const pageFast = /^(BLEED|PRESS|ELEC|HYD|FUEL|APU|COND|DOOR|WHEEL|FCTL|F\/CTL)$/.test(String(this._page || "").toUpperCase());
-		const dueLive = !this._lastDrawMs || (now - this._lastDrawMs) > (pageFast ? 100 : 32);
+		const pageName = String(this._page || "").toUpperCase();
+		const dueMs = pageName === "ELEC" ? 16 : 32;
+		const dueLive = !this._lastDrawMs || (now - this._lastDrawMs) > dueMs;
 		if (pageChanged || this._drawnPage !== this._page) {
 			this._drawPage();
 			this._drawnPage = this._page;

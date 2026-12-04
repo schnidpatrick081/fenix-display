@@ -1,6 +1,24 @@
 {
   "entries": [
     {
+      "version": "0.2.1",
+      "date": "2026-12-04",
+      "items": {
+        "de": [
+          "ELEC zeichnet die Live-Werte mit jedem Bild neu.",
+          "Server-Adresse, Server starten und Port 8765 freigeben liegen im Reiter Verbindung.",
+          "Hilfe hat den Reiter Verbindung: so hängen mehrere PCs am Sim-PC.",
+          "Die Versionsnummer auf der Hauptseite ist dieselbe wie die veröffentlichte Version."
+        ],
+        "en": [
+          "ELEC redraws the live values on every frame.",
+          "Server address, Start server and Free port 8765 are on the Connection tab.",
+          "Help has a Connection tab: how several PCs attach to the sim PC.",
+          "The version on the main window is the same as the published version."
+        ]
+      }
+    },
+    {
       "version": "0.2.0",
       "date": "2026-12-04",
       "items": {

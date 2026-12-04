@@ -54,7 +54,7 @@
 <div class="wrap">
   <div>
     <h1>Fenix Display</h1>
-    <div class="sub"><span data-i18n="tagline">Desktop-Fenster über :8765 · Host/Client · Position/Zoom lokal gespeichert</span><br><span id="verLabel">Version 0.1.0</span></div>
+		<div class="sub"><span data-i18n="tagline">Desktop-Fenster über :8765 · Host/Client · Position/Zoom lokal gespeichert</span><br><span id="verLabel">Version 0.2.1</span></div>
   </div>
   <div class="tabs">
     <button type="button" id="tabDisplays" class="on" data-i18n="tabDisplays">Displays</button>
@@ -64,11 +64,6 @@
   <div class="grid" id="checks"></div>
   <label class="chk"><input type="checkbox" id="autoStart"/> <span data-i18n="autoStart">Beim Start automatisch öffnen</span></label>
   <label class="chk"><input type="checkbox" id="showChrome"/> <span data-i18n="showChrome">Windows-Menü / Titelleiste anzeigen (alle Displays)</span></label>
-  <div class="row" style="width:100%">
-    <label style="flex:1"><span data-i18n="server">Server</span>
-      <input id="serverUrl" type="text" style="width:100%;min-width:220px" placeholder="http://127.0.0.1:8765"/>
-    </label>
-  </div>
   <div class="row">
     <label>Live
       <select id="liveMode">
@@ -76,18 +71,25 @@
       </select>
     </label>
     <button class="primary" id="btnStart" data-i18n="btnStart">Auswahl starten</button>
-    <button id="btnServer" data-i18n="btnServer">Server starten</button>
     <button id="btnAll" data-i18n="btnAll">Alle</button>
     <button id="btnSave" data-i18n="btnSave">Speichern</button>
     <button id="btnClose" data-i18n="btnClose">Fenster schließen</button>
-    <button id="btnPort" data-i18n="btnPort">Port 8765 freigeben</button>
     <button id="btnUpdate" data-i18n="checkUpdate">Auf Updates prüfen</button>
   </div>
-  <div class="hint lan" id="lanHint" data-i18n="lanHint">Andere PCs tragen die LAN-Adresse dieses PCs ein.</div>
   <div class="hint" data-i18n="suitHint">Suit: PFD · ND · Upper ECAM · Lower ECAM · PFD FO · ND FO · ISIS · EFB Captain. Ctrl+Mausrad = Zoom.</div>
   </div>
   <div class="page" id="pageLink" style="display:none">
-    <div class="hint" data-i18n="linkHint">Sim-PC ist diese Main. Captain und FO wählen ihren Platz und tragen im Reiter Displays die Adresse des Sim-PCs ein. Grün = das Fenster hängt an der Main. Rot = nicht gekoppelt.</div>
+    <div class="hint" data-i18n="linkHint">Sim-PC ist diese Main. Captain und FO wählen ihren Platz und tragen hier die Adresse des Sim-PCs ein. Grün = das Fenster hängt an der Main. Rot = nicht gekoppelt.</div>
+    <div class="row" style="width:100%">
+      <label style="flex:1"><span data-i18n="server">Server</span>
+        <input id="serverUrl" type="text" style="width:100%;min-width:220px" placeholder="http://127.0.0.1:8765"/>
+      </label>
+    </div>
+    <div class="row">
+      <button id="btnServer" data-i18n="btnServer">Server starten</button>
+      <button id="btnPort" data-i18n="btnPort">Port 8765 freigeben</button>
+    </div>
+    <div class="hint lan" id="lanHint" data-i18n="lanHint">Andere PCs tragen die Adresse dieses PCs ein.</div>
     <div class="row">
       <label><span data-i18n="thisPc">Dieser PC</span>
         <select id="seatRole">
@@ -114,8 +116,12 @@
 	</div>
 	<div class="pop" id="popHelp">
 		<div class="card">
-			<h2 data-i18n="menuHelp">Hilfe</h2>
-			<p data-i18n="helpBody"></p>
+			<div class="tabs">
+				<button type="button" id="tabHelpAbout" class="on" data-i18n="tabHelpAbout">Hilfe</button>
+				<button type="button" id="tabHelpLink" data-i18n="tabHelpLink">Verbindung</button>
+			</div>
+			<p id="paneHelpAbout" data-i18n="helpBody"></p>
+			<p id="paneHelpLink" data-i18n="helpLink" style="display:none"></p>
 			<div style="margin-top:12px"><button type="button" class="ghost" data-close="popHelp" data-i18n="close">Schließen</button></div>
 		</div>
 	</div>
@@ -147,9 +153,11 @@ const I18N = {
     btnPort: "Port 8765 freigeben", checkUpdate: "Auf Updates prüfen", close: "Schließen",
     lanHint: "Andere PCs tragen die Adresse dieses PCs ein.",
     suitHint: "Suit: PFD · ND · Upper ECAM · Lower ECAM · PFD FO · ND FO · ISIS · EFB Captain. Ctrl+Mausrad = Zoom.",
-    linkHint: "Sim-PC ist diese Main. Captain und FO wählen ihren Platz und tragen im Reiter Displays die Adresse des Sim-PCs ein. Grün = das Fenster hängt an der Main. Rot = nicht gekoppelt.",
+    linkHint: "Sim-PC ist diese Main. Captain und FO wählen ihren Platz und tragen hier die Adresse des Sim-PCs ein. Grün = das Fenster hängt an der Main. Rot = nicht gekoppelt.",
     thisPc: "Dieser PC", seatSim: "Sim-PC", langHint: "Sprache der Hauptseite.",
+    tabHelpAbout: "Hilfe", tabHelpLink: "Verbindung",
     helpBody: "Designed by feltypaede.\nKein Capture, kein Popout, kein Glassout.\nAlles selbst gezeichnet.\nDie Daten kommen nur über Port und Server von Fenix.",
+    helpLink: "Der Sim-PC startet den Server auf Port 8765. Die Hauptseite und die Displays auf diesem PC verbinden sich dort lokal.\nWeitere PCs öffnen Fenix Display, wählen im Reiter Verbindung Captain oder FO und tragen die Adresse des Sim-PCs ein.\nDie Displays lesen nur diese Verbindung. Grün: das Fenster hängt an der Hauptseite. Rot: nicht verbunden.",
     tabUpdatePane: "Update", tabChangelog: "Änderungsprotokoll",
     versionLine: "Installierte Version {v}",
     updateHint: "Nach der Installation schließt die Hauptseite und startet mit der neuen Version neu.",
@@ -185,9 +193,11 @@ const I18N = {
     btnPort: "Open port 8765", checkUpdate: "Check for updates", close: "Close",
     lanHint: "Other PCs use this PC's address.",
     suitHint: "Suite: PFD · ND · Upper ECAM · Lower ECAM · PFD FO · ND FO · ISIS · EFB Captain. Ctrl+mouse wheel = zoom.",
-    linkHint: "The sim PC is this main window. Captain and FO pick their seat and enter the sim PC address on the Displays tab. Green = the window is linked to the main. Red = not linked.",
+    linkHint: "The sim PC is this main window. Captain and FO pick their seat and enter the sim PC address here. Green = the window is linked to the main. Red = not linked.",
     thisPc: "This PC", seatSim: "Sim PC", langHint: "Language of the main window.",
+    tabHelpAbout: "Help", tabHelpLink: "Connection",
     helpBody: "Designed by feltypaede.\nNo capture, no popout, no glassout.\nEverything is drawn by us.\nData comes from Fenix only through the port and the server.",
+    helpLink: "The sim PC starts the server on port 8765. The main window and the displays on that PC connect there locally.\nOther PCs open Fenix Display, choose Captain or FO on the Connection tab, and enter the sim PC address.\nThe displays read only that connection. Green: the window is linked to the main. Red: not connected.",
     tabUpdatePane: "Update", tabChangelog: "Changelog",
     versionLine: "Installed version {v}",
     updateHint: "After installation the main window closes and opens again on the new version.",
@@ -242,6 +252,15 @@ function openPop(id) { document.getElementById(id).classList.add("show"); }
 function closePop(id) { document.getElementById(id).classList.remove("show"); }
 document.getElementById("menuSettings").onclick = () => openPop("popSettings");
 document.getElementById("menuHelp").onclick = () => openPop("popHelp");
+function showHelpPane(which) {
+  const about = which !== "link";
+  document.getElementById("paneHelpAbout").style.display = about ? "block" : "none";
+  document.getElementById("paneHelpLink").style.display = about ? "none" : "block";
+  document.getElementById("tabHelpAbout").classList.toggle("on", about);
+  document.getElementById("tabHelpLink").classList.toggle("on", !about);
+}
+document.getElementById("tabHelpAbout").onclick = () => showHelpPane("about");
+document.getElementById("tabHelpLink").onclick = () => showHelpPane("link");
 document.getElementById("menuUpdate").onclick = () => { openPop("popUpdate"); loadChangelog(); };
 function showUpdatePane(which) {
   const update = which === "update";
@@ -285,12 +304,23 @@ document.getElementById("langEn").onclick = () => setLang("en");
 document.querySelectorAll("[data-close]").forEach((btn) => {
   btn.onclick = () => closePop(btn.getAttribute("data-close"));
 });
+function sameVersion(a, b) {
+  return String(a || "").replace(/^v/i, "") === String(b || "").replace(/^v/i, "");
+}
 async function loadVersion() {
-  let version = "0.1.0";
+  let version = "0.2.1";
   try {
     if (window.pywebview && window.pywebview.api && window.pywebview.api.get_app_info) {
       const info = await window.pywebview.api.get_app_info();
-      if (info && info.version) version = String(info.version);
+      if (info && info.version) version = String(info.version).replace(/^v/i, "");
+    }
+  } catch (e) {}
+  try {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.check_updates) {
+      const r = await window.pywebview.api.check_updates();
+      if (r && r.ok && r.latest && sameVersion(r.latest, r.current || version)) {
+        version = String(r.latest).replace(/^v/i, "");
+      }
     }
   } catch (e) {}
   window._appVersion = version;
@@ -314,7 +344,13 @@ document.getElementById("btnCheckUpdate").onclick = async () => {
       ? t("updated").replace("{v}", u.version || r.latest || "")
       : (t("updateFail") + ((u && u.error) || ""));
   } else {
-    box.textContent = t("current").replace("{v}", r.current || window._appVersion || "");
+    const shown = sameVersion(r.latest, r.current) ? String(r.latest || "").replace(/^v/i, "") : (r.current || window._appVersion || "");
+    box.textContent = t("current").replace("{v}", shown);
+    if (sameVersion(r.latest, r.current) && shown) {
+      window._appVersion = shown;
+      const label = document.getElementById("verLabel");
+      if (label) label.textContent = "Version " + shown;
+    }
   }
 };
 applyLang();

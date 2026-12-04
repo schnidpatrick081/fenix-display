@@ -3472,6 +3472,7 @@ class SimConnectStreamer(threading.Thread):
                             "cabAlt": data.get("cabAlt"), "ldgElev": data.get("ldgElev"),
                             "ofv": data.get("ofv"), "pressSys": data.get("pressSys"),
                             "inletValve": data.get("inletValve"), "outletValve": data.get("outletValve"),
+                            "bat1": data.get("bat1"), "bat2": data.get("bat2"),
                             "bat1V": data.get("bat1V"), "bat2V": data.get("bat2V"),
                             "bat1A": data.get("bat1A"), "bat2A": data.get("bat2A"),
                             "tr1V": data.get("tr1V"), "tr1A": data.get("tr1A"),
@@ -5669,7 +5670,8 @@ class SimConnectStreamer(threading.Thread):
                         chunk = sock.recv(65536)
                     except socket.timeout:
                         silent += 1
-                        if silent >= 1:
+                        # Stay on the stream. One quiet moment must not drop the ELEC values.
+                        if silent >= 8:
                             break
                         continue
                     silent = 0

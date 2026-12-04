@@ -67,8 +67,9 @@ def _request_headers(download: bool = False) -> dict:
                 token = subprocess.check_output(
                     [str(gh), "auth", "token"],
                     text=True,
-                    timeout=5,
+                    timeout=8,
                     stderr=subprocess.DEVNULL,
+                    creationflags=0x08000000,
                 ).strip()
             except Exception:
                 token = ""
@@ -77,18 +78,38 @@ def _request_headers(download: bool = False) -> dict:
     return headers
 
 
+def _fetch_latest_release(owner: str, repo: str) -> dict | None:
+    url = f"https://api.github.com/repos/{owner}/{repo}/releases/latest"
+    try:
+        req = urllib.request.Request(url, headers=_request_headers())
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        pass
+    gh = Path(r"C:\Program Files\GitHub CLI\gh.exe")
+    if not gh.is_file():
+        return None
+    try:
+        raw = subprocess.check_output(
+            [str(gh), "api", f"repos/{owner}/{repo}/releases/latest"],
+            text=True,
+            timeout=20,
+            stderr=subprocess.DEVNULL,
+            creationflags=0x08000000,
+        )
+        return json.loads(raw)
+    except Exception:
+        return None
+
+
 def check_latest(cfg: dict | None = None) -> dict:
     cfg = cfg or load_cfg()
     owner, repo = cfg.get("owner"), cfg.get("repo")
     cur = cfg.get("currentVersion") or "0.0.0"
     if not owner or "YOUR_" in str(owner):
         return {"ok": False, "error": "Update ist noch nicht eingerichtet.", "current": cur}
-    url = f"https://api.github.com/repos/{owner}/{repo}/releases/latest"
-    try:
-        req = urllib.request.Request(url, headers=_request_headers())
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except Exception:
+    data = _fetch_latest_release(str(owner), str(repo))
+    if not data:
         return {"ok": False, "error": "Update-Server nicht erreichbar.", "current": cur}
     tag = str(data.get("tag_name") or data.get("name") or "").lstrip("vV")
     newer = _ver_tuple(tag) > _ver_tuple(cur)

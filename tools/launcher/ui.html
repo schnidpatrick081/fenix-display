@@ -54,7 +54,7 @@
 <div class="wrap">
   <div>
     <h1>Fenix Display</h1>
-		<div class="sub"><span data-i18n="tagline">Desktop-Fenster über :8765 · Host/Client · Position/Zoom lokal gespeichert</span><br><span id="verLabel">Version 0.2.2</span></div>
+		<div class="sub"><span data-i18n="tagline">Desktop-Fenster über :8765 · Host/Client · Position/Zoom lokal gespeichert</span><br><span id="verLabel">Version 0.2.3</span></div>
   </div>
   <div class="tabs">
     <button type="button" id="tabDisplays" class="on" data-i18n="tabDisplays">Displays</button>
@@ -308,7 +308,7 @@ function sameVersion(a, b) {
   return String(a || "").replace(/^v/i, "") === String(b || "").replace(/^v/i, "");
 }
 async function loadVersion() {
-  let version = "0.2.2";
+  let version = "0.2.3";
   try {
     if (window.pywebview && window.pywebview.api && window.pywebview.api.get_app_info) {
       const info = await window.pywebview.api.get_app_info();

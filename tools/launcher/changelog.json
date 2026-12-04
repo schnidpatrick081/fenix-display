@@ -1,6 +1,18 @@
 {
   "entries": [
     {
+      "version": "0.2.3",
+      "date": "2026-12-04",
+      "items": {
+        "de": [
+          "Die Liste der anderen Flugzeuge verbindet sich, ohne den Server anzuhalten."
+        ],
+        "en": [
+          "The other-aircraft list connects without stopping the server."
+        ]
+      }
+    },
+    {
       "version": "0.2.2",
       "date": "2026-12-04",
       "items": {

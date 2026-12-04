@@ -8835,7 +8835,7 @@ class TrafficPoller(threading.Thread):
             def my_dispatch_proc(self, pData, cbData, pContext):
                 try:
                     if pData.contents.dwID != SIMCONNECT_RECV_ID.SIMCONNECT_RECV_ID_SIMOBJECT_DATA_BYTYPE:
-                        return 0
+                        return SimConnect.my_dispatch_proc(self, pData, cbData, pContext)
                     obj = cast(pData, POINTER(SIMCONNECT_RECV_SIMOBJECT_DATA_BYTYPE)).contents
                     if int(obj.dwRequestID) != getattr(self, "_treq", -1):
                         return 0

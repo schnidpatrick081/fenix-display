@@ -54,25 +54,39 @@ def _ver_tuple(v: str):
     return tuple(parts + [0, 0, 0])[:3]
 
 
+_token_cache = ""
+
+
+def warm_auth() -> str:
+    """Read the local login once, on the main thread, before the window opens."""
+    global _token_cache
+    token = os.environ.get("FENIX_UPDATE_TOKEN") or _token_cache or ""
+    if token:
+        _token_cache = token
+        return token
+    gh = Path(r"C:\Program Files\GitHub CLI\gh.exe")
+    if gh.is_file():
+        try:
+            token = subprocess.check_output(
+                [str(gh), "auth", "token"],
+                text=True,
+                timeout=8,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            ).strip()
+        except Exception:
+            token = ""
+    if token:
+        _token_cache = token
+    return token
+
+
 def _request_headers(download: bool = False) -> dict:
     headers = {
         "User-Agent": "FenixDisplay-Updater",
         "Accept": "application/octet-stream" if download else "application/vnd.github+json",
     }
-    token = os.environ.get("FENIX_UPDATE_TOKEN") or ""
-    if not token:
-        gh = Path(r"C:\Program Files\GitHub CLI\gh.exe")
-        if gh.is_file():
-            try:
-                token = subprocess.check_output(
-                    [str(gh), "auth", "token"],
-                    text=True,
-                    timeout=8,
-                    stderr=subprocess.DEVNULL,
-                    creationflags=0x08000000,
-                ).strip()
-            except Exception:
-                token = ""
+    token = warm_auth()
     if token:
         headers["Authorization"] = "Bearer " + token
     return headers

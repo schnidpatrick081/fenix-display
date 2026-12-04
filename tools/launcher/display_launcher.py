@@ -27,6 +27,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 LAUNCHER_DIR = Path(__file__).resolve().parent
+if str(LAUNCHER_DIR) not in sys.path:
+    sys.path.insert(0, str(LAUNCHER_DIR))
 TOOLS = LAUNCHER_DIR.parent
 PROJECT = TOOLS.parent
 # Installer (Program Files) is read-only. Each PC keeps its own layout here.
@@ -1455,6 +1457,12 @@ def main():
         if not _server_up(origin):
             print("WARNUNG: :8765 nicht erreichbar. Starte zuerst tools/server/preview_server.py")
             print("Launcher öffnet trotzdem — Displays laden, sobald der Server läuft.")
+
+    try:
+        from updater import warm_auth
+        warm_auth()
+    except Exception:
+        pass
 
     engine = str(cfg.get("duEngine") or "edge")
     print(f"DU engine: {engine}" + (" (Edge --app, GPU)" if engine != "webview" else " (WebView2)"))

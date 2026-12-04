@@ -13,8 +13,14 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-PROJECT = Path(__file__).resolve().parents[2]
-LAUNCHER_DIR = Path(__file__).resolve().parent
+def _bundle_root() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(getattr(sys, "_MEIPASS"))
+    return Path(__file__).resolve().parents[2]
+
+
+PROJECT = _bundle_root()
+LAUNCHER_DIR = PROJECT / "tools" / "launcher"
 CFG_PATH = LAUNCHER_DIR / "updater.json"
 
 
@@ -202,6 +208,8 @@ def changelog_view() -> dict:
 
 
 def apply_update(asset_url: str, cfg: dict | None = None, version: str | None = None) -> dict:
+    if getattr(sys, "frozen", False):
+        return {"ok": False, "error": "Diese Datei wird als Ganzes ersetzt."}
     cfg = cfg or load_cfg()
     protect = set(cfg.get("protectFiles") or [])
     backups = {}

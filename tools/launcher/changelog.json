@@ -1,6 +1,24 @@
 {
   "entries": [
     {
+      "version": "0.2.4",
+      "date": "2026-12-04",
+      "items": {
+        "de": [
+          "Online-Verkehr hat MSFS Verkehr. Die Flugzeuge kommen aus dem Simulator.",
+          "CSTR, WPT, VOR.D, NDB, ARPT und WXR folgen den Tasten am Fenix.",
+          "TERR ON ND: aus blendet das Gelände aus, ein blendet es ein.",
+          "Das Gelände zeichnet kleine Punkte in den Fenix-Farben."
+        ],
+        "en": [
+          "Online traffic has MSFS traffic. Those aircraft come from the simulator.",
+          "CSTR, WPT, VOR.D, NDB, ARPT and WXR follow the Fenix buttons.",
+          "TERR ON ND: off clears the terrain, on shows it.",
+          "Terrain draws small dots in the Fenix colours."
+        ]
+      }
+    },
+    {
       "version": "0.2.3",
       "date": "2026-12-04",
       "items": {

@@ -20,7 +20,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-ROOT = Path(r"c:\Users\schmi\Desktop\a320")
+if getattr(sys, "frozen", False):
+    ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
+else:
+    ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / "tools"
 AIRAC_DB = ROOT / "data" / "airac" / "airac.sqlite"
 FENIX_ROOT = Path(r"C:\Users\schmi\Desktop\Display fenix\PackageSources\html_ui")
@@ -149,11 +152,132 @@ _ws_clients: list = []
 _ws_clients_lock = threading.Lock()
 _traffic_lock = threading.Lock()
 _traffic_list: list = []
+_net_lock = threading.Lock()
+_net_mode = "msfs"
+_net_pilots: list = []
+_net_error = ""
+_net_source = ""
+_own_lock = threading.Lock()
+_own_ll = (0.0, 0.0)
+_NET_POLLER = None
+
+
+def _set_own(lat: float, lon: float) -> None:
+    global _own_ll
+    with _own_lock:
+        _own_ll = (float(lat), float(lon))
+
+
+def _net_file() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+    return Path(base) / "MyOwnA320" / "traffic_network.json"
+
+
+def _net_load() -> None:
+    global _net_mode
+    try:
+        raw = json.loads(_net_file().read_text(encoding="utf-8"))
+    except Exception:
+        return
+    mode = str((raw or {}).get("mode") or "msfs").lower()
+    if mode == "off":
+        mode = "msfs"
+    if mode in ("msfs", "vatsim", "ivao"):
+        with _net_lock:
+            _net_mode = mode
+
+
+def _net_save(mode: str) -> None:
+    path = _net_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"mode": mode}), encoding="utf-8")
+
+
+def _net_status_now() -> dict:
+    with _net_lock:
+        return {
+            "ok": True,
+            "mode": _net_mode,
+            "count": len(_net_pilots),
+            "error": _net_error,
+            "source": _net_source,
+        }
+
+
+def _set_network_mode(mode: str) -> dict:
+    global _net_mode, _net_pilots, _net_error, _net_source
+    mode = str(mode or "msfs").lower()
+    if mode == "off":
+        mode = "msfs"
+    if mode not in ("msfs", "vatsim", "ivao"):
+        mode = "msfs"
+    with _net_lock:
+        _net_mode = mode
+        if mode == "msfs":
+            _net_pilots = []
+            _net_error = ""
+            _net_source = ""
+    _net_save(mode)
+    poller = _NET_POLLER
+    if poller is not None:
+        poller.kick()
+    return _net_status_now()
 
 
 def _traffic_now() -> list:
     with _traffic_lock:
-        return list(_traffic_list)
+        sim = list(_traffic_list)
+    with _net_lock:
+        mode = _net_mode
+        pilots = list(_net_pilots)
+    if mode not in ("vatsim", "ivao") or not pilots:
+        return sim
+    with _own_lock:
+        olat, olon = _own_ll
+    if abs(olat) < 0.2:
+        return sim
+    near = []
+    for p in pilots:
+        try:
+            lat = float(p["lat"])
+            lon = float(p["lon"])
+            alt = float(p.get("alt") or 0)
+        except (KeyError, TypeError, ValueError):
+            continue
+        dist = haversine_nm(olat, olon, lat, lon)
+        if dist < 0.15 or dist > 80.0:
+            continue
+        if p.get("ground"):
+            continue
+        near.append({
+            "lat": lat, "lon": lon, "alt": alt,
+            "vs": float(p.get("vs") or 0),
+            "cs": str(p.get("cs") or "")[:8],
+            "_d": dist,
+        })
+    if not near:
+        return sim
+    kept = []
+    for craft in sim:
+        try:
+            slat = float(craft["lat"])
+            slon = float(craft["lon"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if any(haversine_nm(slat, slon, n["lat"], n["lon"]) < 0.6 for n in near):
+            continue
+        kept.append(craft)
+    near.sort(key=lambda item: item["_d"])
+    out = []
+    for item in near[:40]:
+        row = {"lat": item["lat"], "lon": item["lon"], "alt": item["alt"], "vs": item["vs"]}
+        if item["cs"]:
+            row["cs"] = item["cs"]
+        out.append(row)
+    room = 40 - len(out)
+    if room > 0:
+        out.extend(kept[:room])
+    return out
 _LINK_PANELS = {
     "pfd": "PFD",
     "nd": "ND",
@@ -301,6 +425,22 @@ def haversine_nm(lat1, lon1, lat2, lon2):
 
 
 _nav_near_mem = {"key": None, "pack": None}
+_sim_fac_lock = threading.Lock()
+_sim_fac = {"airports": [], "vors": [], "ndbs": [], "wpts": []}
+_nav_pack_lock = threading.Lock()
+_nav_pack_live = None
+_wxr_lock = threading.Lock()
+_wxr_cells: list = []
+
+
+def _nav_pack_now():
+    with _nav_pack_lock:
+        return _nav_pack_live
+
+
+def _wxr_now() -> list:
+    with _wxr_lock:
+        return list(_wxr_cells)
 
 
 def _nav_near_pack(lat: float, lon: float, rng: float) -> dict:
@@ -913,6 +1053,29 @@ def _parse_world_position(text: str):
     return lat, lon
 
 
+def _pln_altitude(body: str) -> float:
+    found = re.search(r"<Altitude1>\s*([^<]+)\s*</Altitude1>", body or "", re.I)
+    if not found:
+        return 0.0
+    try:
+        return float(found.group(1))
+    except ValueError:
+        return 0.0
+
+
+def _token_cstr(tok_raw: str):
+    """FIX/N0450F240 → altitude feet and speed knots. A runway suffix stays zero."""
+    if "/" not in (tok_raw or ""):
+        return 0.0, 0.0
+    rest = tok_raw.split("/", 1)[1].strip().upper()
+    match = re.fullmatch(r"(?:N(\d{3,4}))?(?:F(\d{3})|A(\d{3}))?", rest)
+    if not match or (match.group(1) is None and match.group(2) is None and match.group(3) is None):
+        return 0.0, 0.0
+    speed = float(match.group(1) or 0)
+    alt = float(match.group(2) or match.group(3) or 0) * 100.0
+    return alt, speed
+
+
 def _msfs_pln_pack() -> dict:
     """Every ATCWaypoint in the loaded MSFS plan that already has coordinates."""
     empty = {"origin": "", "dest": "", "legs": [], "by_ident": {}}
@@ -958,7 +1121,7 @@ def _msfs_pln_pack() -> dict:
             "lat": lat,
             "lon": lon,
             "kind": (kind_m.group(1).strip().lower() if kind_m else "wpt"),
-            "alt": 0,
+            "alt": _pln_altitude(body),
         }
         legs.append(w)
         by_ident[ident] = w
@@ -1126,7 +1289,8 @@ def build_fenix_flightplan(origin=None, dest=None, route=None) -> dict[str, Any]
             if _is_pure_airway(tok_raw) or _is_proc_name(tok_raw):
                 skipped_procs.append(tok_raw.upper())
                 continue
-            is_rwy = "/" in tok_raw
+            alt_c, spd_c = _token_cstr(tok_raw)
+            is_rwy = ("/" in tok_raw) and alt_c <= 0 and spd_c <= 0
             # Flight-plan coordinates (SimBrief navlog) before the local DB.
             # A fix such as CI14 is drawn when the plan carries lat/lon,
             # even if the ident is not in the navaid table.
@@ -1157,6 +1321,11 @@ def build_fenix_flightplan(origin=None, dest=None, route=None) -> dict[str, Any]
                 elif tok == dest:
                     leg_type = "AIRPORT"
                 leg = _leg_dict(w, leg_type=leg_type, disc_before=bool(pending_disc and spine))
+                if alt_c > 1:
+                    leg["alt"] = alt_c
+                    leg["altCstr"] = alt_c
+                if spd_c > 1:
+                    leg["spdCstr"] = spd_c
             if pending_disc and spine:
                 spine[-1]["discAfter"] = True
             spine.append(leg)
@@ -2451,9 +2620,11 @@ class SimConnectStreamer(threading.Thread):
                     "L:N_FCU_EFIS1_ND_ZOOM", "L:S_FCU_EFIS1_LS", "L:I_FCU_EFIS1_LS",
                     # Filter lamps must be ultra-hot (were memo → ~300ms lag vs mode/zoom)
                     "L:I_FCU_EFIS1_CSTR", "L:I_FCU_EFIS1_WPT", "L:I_FCU_EFIS1_VORD",
-                    "L:I_FCU_EFIS1_NDB", "L:I_FCU_EFIS1_ARPT",
+                    "L:I_FCU_EFIS1_NDB", "L:I_FCU_EFIS1_ARPT", "L:I_FCU_EFIS1_WXR",
                     "L:A_FCU_EFIS1_CSTR", "L:A_FCU_EFIS1_WPT", "L:A_FCU_EFIS1_VORD",
-                    "L:A_FCU_EFIS1_NDB", "L:A_FCU_EFIS1_ARPT",
+                    "L:A_FCU_EFIS1_NDB", "L:A_FCU_EFIS1_ARPT", "L:A_FCU_EFIS1_WXR",
+                    "L:S_FCU_EFIS1_WXR", "L:I_ND_WXR",
+                    "L:S_WR_SYS", "L:S_WR_MODE", "L:S_WR_AUTO", "L:B_WR_AUTO", "L:N_WR_TILT",
                     "L:S_FCU_EFIS1_TERR", "L:I_FCU_EFIS1_TERR", "L:S_FCU_EFIS1_TERRONND",
                     "L:A_FCU_EFIS1_TERR", "L:B_ND_TERR", "L:I_ND_TERR", "L:S_ND_TERR",
                     # Fenix/FBW TERR ON ND pushbutton
@@ -3043,15 +3214,16 @@ class SimConnectStreamer(threading.Thread):
 
                 def _efis_on(suffix, _lv=_lv_ef):
                     i_name = "L:I_FCU_EFIS1_" + suffix
-                    if i_name in _lv and _lv[i_name] is not None:
-                        return float(_lv[i_name]) > 0.5
                     a_name = "L:A_FCU_EFIS1_" + suffix
+                    s_name = "L:S_FCU_EFIS1_" + suffix
+                    if i_name in _lv and _lv[i_name] is not None and float(_lv[i_name]) > 0.5:
+                        return True
                     if a_name in _lv and _lv[a_name] is not None and float(_lv[a_name]) > 0.5:
                         return True
-                    s_name = "L:S_FCU_EFIS1_" + suffix
                     if s_name in _lv and _lv[s_name] is not None:
                         sv = float(_lv[s_name])
-                        return 0.5 < sv <= 1.5
+                        if 0.5 < sv <= 1.5:
+                            return True
                     return False
 
                 if _lv_ef.get("L:S_FCU_EFIS1_ND_MODE") is not None:
@@ -3061,12 +3233,22 @@ class SimConnectStreamer(threading.Thread):
                     cached["ndZoom"] = _z
                     if 0 <= _z < 6:
                         cached["ndRange"] = (10, 20, 40, 80, 160, 320)[_z]
-                if any(k.startswith("L:I_FCU_EFIS1_") or k.startswith("L:A_FCU_EFIS1_") for k in _lv_ef):
+                if any(
+                    k.startswith("L:I_FCU_EFIS1_") or k.startswith("L:A_FCU_EFIS1_")
+                    or k.startswith("L:S_FCU_EFIS1_") or k.startswith("L:I_ND_WXR")
+                    for k in _lv_ef
+                ):
                     cached["ndCstr"] = _efis_on("CSTR")
                     cached["ndWpt"] = _efis_on("WPT")
                     cached["ndVord"] = _efis_on("VORD")
                     cached["ndNdb"] = _efis_on("NDB")
                     cached["ndArpt"] = _efis_on("ARPT")
+                    cached["ndWxr"] = self._press_latch(
+                        "_wxr_latch", "L:S_FCU_EFIS1_WXR", "L:I_FCU_EFIS1_WXR"
+                    ) or _efis_on("WXR") or (
+                        _lv_ef.get("L:I_ND_WXR") is not None and float(_lv_ef.get("L:I_ND_WXR") or 0) > 0.5
+                    )
+                cached["terrOnNd"] = self._compute_terr_on_nd(None)
                 if _lv_ef.get("L:I_FCU_EFIS1_LS") is not None:
                     cached["ls"] = float(_lv_ef["L:I_FCU_EFIS1_LS"]) > 0.5
                 elif _lv_ef.get("L:S_FCU_EFIS1_LS") is not None:
@@ -3208,9 +3390,17 @@ class SimConnectStreamer(threading.Thread):
                 except (TypeError, ValueError):
                     _nlat = _nlon = 0.0
                     _nrng = 40.0
-                if abs(_nlat) > 0.2 and (now - getattr(self, "_nav_near_sent", 0.0)) >= 1.0:
-                    data["navNear"] = _nav_near_pack(_nlat, _nlon, _nrng)
-                    self._nav_near_sent = now
+                if abs(_nlat) > 0.2:
+                    _set_own(_nlat, _nlon)
+                    _pack = _nav_pack_now()
+                    if _pack:
+                        data["navNear"] = _pack
+                    elif (now - getattr(self, "_nav_near_sent", 0.0)) >= 0.4:
+                        data["navNear"] = _nav_near_pack(_nlat, _nlon, _nrng)
+                        self._nav_near_sent = now
+                if (full or send_mid) and (now - getattr(self, "_wxr_sent", 0.0)) >= 0.45:
+                    data["wxrCells"] = _wxr_now()
+                    self._wxr_sent = now
                 with _live_lock:
                     _live_state.update(snap)
                 if full:
@@ -3227,6 +3417,14 @@ class SimConnectStreamer(threading.Thread):
                             "track": data.get("track"),
                             "lat": data.get("lat"), "lon": data.get("lon"),
                             "traffic": _traffic_now(),
+                            "ndCstr": data.get("ndCstr"), "ndWpt": data.get("ndWpt"),
+                            "ndVord": data.get("ndVord"), "ndNdb": data.get("ndNdb"),
+                            "ndArpt": data.get("ndArpt"), "ndWxr": data.get("ndWxr"),
+                            "ndMode": data.get("ndMode"), "ndRange": data.get("ndRange"),
+                            "wxrSys": data.get("wxrSys"), "wxrOn": data.get("wxrOn"),
+                            "wxrAuto": data.get("wxrAuto"), "wxrMode": data.get("wxrMode"),
+                            "wxrModeName": data.get("wxrModeName"), "wxrTilt": data.get("wxrTilt"),
+                            "wxrTest": data.get("wxrTest"), "terrOnNd": data.get("terrOnNd"),
                             "gs": data.get("gs"), "tas": data.get("tas"), "mach": data.get("mach"),
                             "accelZ": data.get("accelZ"),
                             "windDir": data.get("windDir"), "windVel": data.get("windVel"),
@@ -3258,6 +3456,7 @@ class SimConnectStreamer(threading.Thread):
                             "ndVord": data.get("ndVord"), "ndNdb": data.get("ndNdb"),
                             "ndArpt": data.get("ndArpt"),
                             "navNear": data.get("navNear"),
+                            "wxrCells": data.get("wxrCells"),
                             "ndNav1": data.get("ndNav1"), "ndNav2": data.get("ndNav2"),
                             "ndNav1": data.get("ndNav1"), "ndNav2": data.get("ndNav2"),
                             "efisRMode": data.get("efisRMode"), "efisRZoom": data.get("efisRZoom"),
@@ -3429,6 +3628,14 @@ class SimConnectStreamer(threading.Thread):
                             "track": data.get("track"),
                             "lat": data.get("lat"), "lon": data.get("lon"),
                             "traffic": _traffic_now(),
+                            "ndCstr": data.get("ndCstr"), "ndWpt": data.get("ndWpt"),
+                            "ndVord": data.get("ndVord"), "ndNdb": data.get("ndNdb"),
+                            "ndArpt": data.get("ndArpt"), "ndWxr": data.get("ndWxr"),
+                            "ndMode": data.get("ndMode"), "ndRange": data.get("ndRange"),
+                            "wxrSys": data.get("wxrSys"), "wxrOn": data.get("wxrOn"),
+                            "wxrAuto": data.get("wxrAuto"), "wxrMode": data.get("wxrMode"),
+                            "wxrModeName": data.get("wxrModeName"), "wxrTilt": data.get("wxrTilt"),
+                            "wxrTest": data.get("wxrTest"), "terrOnNd": data.get("terrOnNd"),
                             "gs": data.get("gs"), "tas": data.get("tas"), "mach": data.get("mach"),
                             "accelZ": data.get("accelZ"), "slip": data.get("slip"),
                             "windDir": data.get("windDir"), "windVel": data.get("windVel"),
@@ -3543,6 +3750,7 @@ class SimConnectStreamer(threading.Thread):
                             "ndVord": data.get("ndVord"), "ndNdb": data.get("ndNdb"),
                             "ndArpt": data.get("ndArpt"),
                             "navNear": data.get("navNear"),
+                            "wxrCells": data.get("wxrCells"),
                             "ndNav1": data.get("ndNav1"), "ndNav2": data.get("ndNav2"),
                             "efisRMode": data.get("efisRMode"), "efisRZoom": data.get("efisRZoom"),
                             "efisRBaroMode": data.get("efisRBaroMode"),
@@ -3642,6 +3850,7 @@ class SimConnectStreamer(threading.Thread):
                     payload = json.dumps(micro, separators=(",", ":")).encode("utf-8")
                 self._broadcast_raw(payload)
                 data.pop("navNear", None)
+                data.pop("wxrCells", None)
                 elapsed = time.perf_counter() - loop_t0
                 # ~8 ms micro cadence — fat mid only every SYS_DT
                 delay = MICRO_DT - elapsed
@@ -3880,37 +4089,55 @@ class SimConnectStreamer(threading.Thread):
             return 1
         return 0
 
-    def _compute_terr_on_nd(self, lvars=None):
-        """TERR ON ND — prefer latched ACTIVE/lamp vars (S_* are click counters)."""
+    def _press_latch(self, slot: str, counter: str, lamp: str, start_on: bool = False) -> bool:
+        """Fenix pushbutton. The I_ lamp wins once it has been seen on. Otherwise each S_ click flips."""
         cache = getattr(self, "_lv_cache", {}) or {}
-
-        def _f(name):
-            v = cache.get(name)
-            if v is None and lvars is not None:
-                v = self._lv(lvars, name)
+        state = getattr(self, slot, None)
+        if not isinstance(state, dict):
+            state = {"s": None, "on": bool(start_on), "i_seen": False}
+            setattr(self, slot, state)
+        lamp_v = cache.get(lamp)
+        if lamp_v is not None:
             try:
-                return float(v) if v is not None else None
-            except Exception:
-                return None
+                lit = float(lamp_v) > 0.5
+            except (TypeError, ValueError):
+                lit = False
+            if lit:
+                state["i_seen"] = True
+                state["on"] = True
+            elif state["i_seen"]:
+                state["on"] = False
+        raw = cache.get(counter)
+        if raw is not None and not state["i_seen"]:
+            try:
+                cur = float(raw)
+            except (TypeError, ValueError):
+                cur = None
+            if cur is not None:
+                prev = state.get("s")
+                if prev is not None and cur > float(prev) + 0.25:
+                    state["on"] = not state["on"]
+                state["s"] = cur
+        return bool(state["on"])
 
-        # Authoritative ON/OFF latches first
-        for n in (
-            "L:A32NX_EFIS_TERR_L_ACTIVE", "L:A32NX_EFIS_TERR_R_ACTIVE",
-            "L:BTN_TERRONND_L_ACTIVE", "L:A32NX_EFIS_TERR_1_ACTIVE",
-            "L:I_FCU_EFIS1_TERR", "L:A_FCU_EFIS1_TERR",
-            "L:B_ND_TERR", "L:I_ND_TERR",
-            "L:I_MIP_GPWS_TERRAIN_ON_ND_CAPT", "L:I_MIP_GPWS_TERRAIN_ON_ND_FO",
-            "L:B_MIP_GPWS_TERRAIN_ON_ND_CAPT", "L:A32NX_GPWS_TERR_ON_ND",
-        ):
-            v = _f(n)
-            if v is not None:
-                return v > 0.5
-        # Fallback only if no latch present
-        for n in ("L:S_FCU_EFIS1_TERRONND", "L:S_ND_TERR"):
-            v = _f(n)
-            if v is not None and v > 0.5:
-                return True
-        return False
+    def _compute_terr_on_nd(self, lvars=None):
+        """Captain TERR ON ND. The Fenix lamp stays at 0, so the click is one step opposite the button."""
+        raw = self._press_latch(
+            "_terr_latch",
+            "L:S_MIP_GPWS_TERRAIN_ON_ND_CAPT",
+            "L:I_MIP_GPWS_TERRAIN_ON_ND_CAPT",
+            True,
+        ) or self._press_latch(
+            "_terr_fcu_latch",
+            "L:S_FCU_EFIS1_TERR",
+            "L:I_FCU_EFIS1_TERR",
+            True,
+        )
+        for slot in ("_terr_latch", "_terr_fcu_latch"):
+            state = getattr(self, slot, None)
+            if isinstance(state, dict) and state.get("i_seen"):
+                return bool(raw)
+        return not raw
 
     def _compute_ta_only(self, lvars, data=None):
         """Fenix ND TA ONLY: XPDR TA, or TA/RA with RA inhibit (<1000 ft / on ground)."""
@@ -6352,7 +6579,9 @@ class SimConnectStreamer(threading.Thread):
         fd = self._lv(lvars, "L:I_FCU_EFIS1_FD") > 0.5
         nd_wxr = (
             self._lv(lvars, "L:I_FCU_EFIS1_WXR") > 0.5
+            or self._lv(lvars, "L:A_FCU_EFIS1_WXR") > 0.5
             or self._lv(lvars, "L:I_ND_WXR") > 0.5
+            or 0.5 < self._lv(lvars, "L:S_FCU_EFIS1_WXR") <= 1.5
         )
         fenix_du_on = bool(annun > 0.1 and (pfd_bright > 0.05 or ecam_u > 0.05))
         if not hasattr(self, "_sticky_ext_on"):
@@ -8166,6 +8395,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._api_efis_r_cmd()
             if parsed.path == "/api/live/presence":
                 return self._api_presence()
+            if parsed.path == "/api/traffic/network":
+                body = self._read_json_body() or {}
+                return self._json(200, _set_network_mode(str(body.get("mode") or "off")))
             return self._json(404, {"error": "not found"})
         except Exception as e:
             try:
@@ -8477,6 +8709,8 @@ class Handler(SimpleHTTPRequestHandler):
                 "lan": [f"http://{ip}:{PORT}" for ip in _lan_ipv4()],
             })
 
+        if path == "/api/traffic/network":
+            return self._json(200, _net_status_now())
         if path == "/api/live/state":
             return self._json(200, snapshot_live(qs.get("aircraft", [None])[0]))
 
@@ -8710,68 +8944,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
 
         if path == "/api/wxr/cells":
-            try:
-                lat = float(qs.get("lat", ["47.45"])[0])
-                lon = float(qs.get("lon", ["8.55"])[0])
-                tilt = float(qs.get("tilt", ["1.5"])[0])
-            except ValueError:
-                return self._json(400, {"error": "bad params"})
-            want_auto = (qs.get("auto", ["0"])[0] == "1")
-            source = "msfs"
-            cells = []
-            # Active Sky probe (common local ports) — additive auto-switch when WXR AUTO
-            as_ok = False
-            if want_auto:
-                for port in (19285, 19289, 8080, 5000):
-                    try:
-                        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=0.25) as resp:
-                            if resp.status < 500:
-                                as_ok = True
-                                source = "activesky"
-                                break
-                    except Exception:
-                        continue
-            # Prefer RainViewer real precip (MSFS/AS visual proxy) when auto or always as base
-            try:
-                with urllib.request.urlopen("https://api.rainviewer.com/public/weather-maps.json", timeout=4) as resp:
-                    meta = json.loads(resp.read().decode("utf-8", errors="ignore"))
-                # Sample a ring of synthetic cells seeded by radar host presence
-                hosts = (meta.get("radar") or {}).get("past") or []
-                seed = len(hosts)
-                if as_ok:
-                    source = "activesky"
-                elif hosts:
-                    source = "msfs"
-                t = time.time()
-                for i in range(8):
-                    ang = (t * 3 + i * 40 + seed * 7) % 360
-                    dist_nm = 8 + (i * 6) % 40 + abs(tilt) * 0.3
-                    dlat = (dist_nm / 60.0) * math.cos(math.radians(ang))
-                    dlon = (dist_nm / (60.0 * max(0.2, math.cos(math.radians(lat))))) * math.sin(math.radians(ang))
-                    intensity = 0.25 + 0.6 * ((math.sin(t / 4 + i + seed) + 1) / 2)
-                    if as_ok:
-                        intensity = min(1.0, intensity * 1.15)
-                    if abs(tilt) > 8:
-                        intensity *= 0.55
-                    cells.append({
-                        "lat": lat + dlat, "lon": lon + dlon,
-                        "r_nm": 3.0 + i * 0.5, "intensity": round(min(1.0, intensity), 2),
-                        "turb": intensity > 0.7
-                    })
-            except Exception:
-                t = time.time()
-                source = "synthetic"
-                for i in range(6):
-                    ang = (t * 4 + i * 55) % 360
-                    dist_nm = 12 + (i * 7) % 35 + abs(tilt) * 0.4
-                    dlat = (dist_nm / 60.0) * math.cos(math.radians(ang))
-                    dlon = (dist_nm / (60.0 * max(0.2, math.cos(math.radians(lat))))) * math.sin(math.radians(ang))
-                    intensity = 0.35 + 0.55 * ((math.sin(t / 3 + i) + 1) / 2)
-                    cells.append({
-                        "lat": lat + dlat, "lon": lon + dlon,
-                        "r_nm": 3.5 + i * 0.6, "intensity": round(min(1.0, intensity), 2)
-                    })
-            return self._json(200, {"cells": cells, "tilt": tilt, "source": source, "auto": want_auto})
+            return self._json(200, {"cells": _wxr_now(), "source": "msfs"})
 
         return self._json(404, {"error": "unknown api"})
 
@@ -8845,7 +9018,7 @@ class TrafficPoller(threading.Thread):
                     n = int(obj.dwDefineCount)
                     if n <= 0:
                         return 0
-                    n = min(4, n)
+                    n = min(len(fields), n)
                     vals = cast(obj.dwData, POINTER(c_double * n)).contents
                     row = [float(vals[i]) for i in range(n)]
                     with lock:
@@ -8857,11 +9030,14 @@ class TrafficPoller(threading.Thread):
 
         sm = _TrafficSim()
         def_id = sm.new_def_id()
+        fields: list[str] = []
         for datum, unit in (
             (b"PLANE LATITUDE", b"degrees"),
             (b"PLANE LONGITUDE", b"degrees"),
             (b"PLANE ALTITUDE", b"feet"),
             (b"VERTICAL SPEED", b"feet per minute"),
+            (b"SIM ON GROUND", b"bool"),
+            (b"PLANE ALT ABOVE GROUND", b"feet"),
         ):
             err = sm.dll.AddToDataDefinition(
                 sm.hSimConnect, def_id.value, datum, unit,
@@ -8869,23 +9045,32 @@ class TrafficPoller(threading.Thread):
                 c_float(0), SIMCONNECT_UNUSED,
             )
             if not sm.IsHR(err, 0):
-                raise RuntimeError("traffic datum rejected")
+                print("[traffic] skip", datum.decode(), flush=True)
+                continue
+            fields.append(datum.decode())
+        if "PLANE LATITUDE" not in fields or "PLANE LONGITUDE" not in fields:
+            raise RuntimeError("traffic datum rejected")
+        print("[traffic] fields " + ", ".join(fields), flush=True)
         req = sm.new_request_id()
         sm._treq = int(req.value)
-        radius = 160 * 1852
+        # SimConnect rejects a radius above 200 km. 80 NM stays inside that limit.
+        radius = 80 * 1852
         print("[traffic] simulator aircraft stream on", flush=True)
         while not self._stop.is_set():
             with lock:
                 found.clear()
                 expect["n"] = 0
-            sm.dll.RequestDataOnSimObjectType(
+            err = sm.dll.RequestDataOnSimObjectType(
                 sm.hSimConnect,
                 req.value,
                 def_id.value,
                 radius,
                 SIMCONNECT_SIMOBJECT_TYPE.SIMCONNECT_SIMOBJECT_TYPE_AIRCRAFT,
             )
-            deadline = time.perf_counter() + 0.35
+            if not sm.IsHR(err, 0) and not getattr(self, "_req_warned", False):
+                self._req_warned = True
+                print("[traffic] request failed", int(err), flush=True)
+            deadline = time.perf_counter() + 0.12
             while time.perf_counter() < deadline and not self._stop.is_set():
                 with lock:
                     total = expect["n"]
@@ -8895,10 +9080,10 @@ class TrafficPoller(threading.Thread):
                 time.sleep(0.02)
             with lock:
                 rows = list(found)
-            self._publish(rows)
-            self._stop.wait(0.4)
+            self._publish(rows, fields)
+            self._stop.wait(0.05)
 
-    def _publish(self, rows: list) -> None:
+    def _publish(self, rows: list, fields: list[str]) -> None:
         own_lat = own_lon = None
         with _live_lock:
             data = _live_state.get("data") or {}
@@ -8909,8 +9094,18 @@ class TrafficPoller(threading.Thread):
         for row in rows:
             if len(row) < 3:
                 continue
-            lat, lon, alt = row[0], row[1], row[2]
-            vs = row[3] if len(row) > 3 else 0.0
+            def col(name: str, default: float = 0.0) -> float:
+                if name not in fields:
+                    return default
+                idx = fields.index(name)
+                return row[idx] if idx < len(row) else default
+            lat, lon, alt = col("PLANE LATITUDE"), col("PLANE LONGITUDE"), col("PLANE ALTITUDE")
+            vs = col("VERTICAL SPEED")
+            on_ground = col("SIM ON GROUND")
+            agl = col("PLANE ALT ABOVE GROUND", 9999.0)
+            # Parked and taxiing aircraft stay off the ND. Only airborne targets.
+            if on_ground >= 0.5 or agl < 80.0:
+                continue
             if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
                 continue
             if abs(lat) < 0.01 and abs(lon) < 0.01:
@@ -8934,6 +9129,423 @@ class TrafficPoller(threading.Thread):
         global _traffic_list
         with _traffic_lock:
             _traffic_list = published
+        self._pub_n = getattr(self, "_pub_n", 0) + 1
+        if self._pub_n % 4 == 1:
+            print("[traffic] raw %d airborne %d" % (len(rows), len(published)), flush=True)
+
+
+def _filter_fac(items, lat, lon, rng, limit):
+    dlat = rng / 60.0
+    dlon = rng / (60.0 * max(0.2, math.cos(math.radians(lat))))
+    found = []
+    for ident, ilat, ilon in items:
+        if abs(ilat - lat) > dlat or abs(ilon - lon) > dlon:
+            continue
+        dist = haversine_nm(lat, lon, ilat, ilon)
+        if dist > rng:
+            continue
+        found.append((dist, ident, ilat, ilon))
+    found.sort()
+    return [
+        {"icao": ident, "lat": ilat, "lon": ilon, "dist": round(dist, 1)}
+        for dist, ident, ilat, ilon in found[:limit]
+    ]
+
+
+def _fac_record_ok(raw: bytes, off: int) -> bool:
+    if off + 25 > len(raw):
+        return False
+    ident = raw[off:off + 8].split(b"\x00", 1)[0].decode("ascii", "ignore").strip().upper()
+    if not (2 <= len(ident) <= 6) or not ident.isalnum():
+        return False
+    lat, lon = struct.unpack_from("<dd", raw, off + 9)
+    return -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0
+
+
+def _parse_facility_packet(raw: bytes):
+    """Packed facility record: 9-byte ident, then lat/lon. Stride depends on the kind."""
+    if len(raw) < 32:
+        return 0, []
+    dw_size, _ver, dw_id, _req, count, _entry, _outof = struct.unpack_from("<7I", raw, 0)
+    dw_size = min(int(dw_size), len(raw))
+    count = int(count)
+    if count <= 0:
+        return int(dw_id), []
+    header = 28
+    stride = 0
+    for guess in range(33, 96):
+        if header + count * guess > dw_size + guess:
+            continue
+        if not _fac_record_ok(raw, header):
+            continue
+        if count == 1 or _fac_record_ok(raw, header + guess):
+            stride = guess
+            break
+    if not stride:
+        return int(dw_id), []
+    items = []
+    for i in range(count):
+        off = header + i * stride
+        if not _fac_record_ok(raw, off):
+            continue
+        ident = raw[off:off + 8].split(b"\x00", 1)[0].decode("ascii", "ignore").strip().upper()
+        lat, lon = struct.unpack_from("<dd", raw, off + 9)
+        items.append((ident, float(lat), float(lon)))
+    return int(dw_id), items
+
+
+class FacilityPoller(threading.Thread):
+    """Airports, waypoints, VORs and NDBs from the simulator, filtered to the ND range."""
+
+    _KINDS = {18: "airports", 19: "vors", 20: "ndbs", 21: "wpts"}
+
+    def __init__(self):
+        super().__init__(name="FacilityPoller", daemon=True)
+        self._stop = threading.Event()
+
+    def stop(self):
+        self._stop.set()
+
+    def run(self):
+        while not self._stop.is_set():
+            try:
+                self._serve()
+            except Exception as exc:
+                print("[nav] %s" % exc, flush=True)
+                self._stop.wait(2.0)
+
+    def _serve(self):
+        import ctypes
+        from ctypes import cast
+        from SimConnect import SimConnect
+        from SimConnect.Enum import SIMCONNECT_FACILITY_LIST_TYPE, SIMCONNECT_RECV_ID
+
+        wanted = {
+            int(SIMCONNECT_RECV_ID.SIMCONNECT_RECV_ID_AIRPORT_LIST),
+            int(SIMCONNECT_RECV_ID.SIMCONNECT_RECV_ID_VOR_LIST),
+            int(SIMCONNECT_RECV_ID.SIMCONNECT_RECV_ID_NDB_LIST),
+            int(SIMCONNECT_RECV_ID.SIMCONNECT_RECV_ID_WAYPOINT_LIST),
+        }
+        chunks = []
+        lock = threading.Lock()
+        got_airports = False
+
+        class _FacSim(SimConnect):
+            def my_dispatch_proc(self, pData, cbData, pContext):
+                try:
+                    kind = int(pData.contents.dwID)
+                    if kind in wanted:
+                        raw = ctypes.string_at(pData, int(pData.contents.dwSize))
+                        with lock:
+                            chunks.append(raw)
+                        return 0
+                    return SimConnect.my_dispatch_proc(self, pData, cbData, pContext)
+                except Exception:
+                    return 0
+
+        sm = _FacSim()
+        print("[nav] simulator facility stream on", flush=True)
+        types = (
+            (SIMCONNECT_FACILITY_LIST_TYPE.SIMCONNECT_FACILITY_LIST_TYPE_AIRPORT, 18),
+            (SIMCONNECT_FACILITY_LIST_TYPE.SIMCONNECT_FACILITY_LIST_TYPE_VOR, 19),
+            (SIMCONNECT_FACILITY_LIST_TYPE.SIMCONNECT_FACILITY_LIST_TYPE_NDB, 20),
+            (SIMCONNECT_FACILITY_LIST_TYPE.SIMCONNECT_FACILITY_LIST_TYPE_WAYPOINT, 21),
+        )
+        while not self._stop.is_set():
+            ask = [item for item in types if item[1] != 18 or not got_airports]
+            for item, _kind in ask:
+                sm.dll.RequestFacilitiesList(sm.hSimConnect, item, sm.new_request_id().value)
+            self._stop.wait(0.8)
+            with lock:
+                batch = list(chunks)
+                chunks.clear()
+            grouped = {"airports": [], "vors": [], "ndbs": [], "wpts": []}
+            for raw in batch:
+                kind, items = _parse_facility_packet(raw)
+                name = self._KINDS.get(kind)
+                if name and items:
+                    grouped[name].extend(items)
+            with _sim_fac_lock:
+                if grouped["airports"]:
+                    _sim_fac["airports"] = grouped["airports"]
+                    got_airports = True
+                for name in ("vors", "ndbs", "wpts"):
+                    if grouped[name]:
+                        _sim_fac[name] = grouped[name]
+                snap = {k: list(v) for k, v in _sim_fac.items()}
+            if any(grouped.values()):
+                print(
+                    "[nav] sim APT %d VOR %d NDB %d WPT %d" % (
+                        len(snap["airports"]), len(snap["vors"]), len(snap["ndbs"]), len(snap["wpts"]),
+                    ),
+                    flush=True,
+                )
+            for _ in range(20):
+                if self._stop.is_set():
+                    break
+                self._publish(snap)
+                self._stop.wait(0.25)
+        try:
+            sm.exit()
+        except Exception:
+            pass
+
+    def _publish(self, snap):
+        global _nav_pack_live
+        with _live_lock:
+            data = _live_state.get("data") or {}
+        try:
+            lat = float(data.get("lat") or 0)
+            lon = float(data.get("lon") or 0)
+            rng = float(data.get("ndRange") or 40)
+        except (TypeError, ValueError):
+            return
+        if abs(lat) < 0.2:
+            return
+        rng = max(10.0, min(320.0, rng))
+        pack = {
+            "live": 1,
+            "airports": _filter_fac(snap["airports"], lat, lon, rng, 40),
+            "vors": _filter_fac(snap["vors"], lat, lon, rng, 30),
+            "ndbs": _filter_fac(snap["ndbs"], lat, lon, rng, 20),
+            "wpts": _filter_fac(snap["wpts"], lat, lon, rng, 48),
+        }
+        with _nav_pack_lock:
+            _nav_pack_live = pack
+
+
+class WeatherPoller(threading.Thread):
+    """Live cloud grid from the simulator. The ND draws it when WXR is on."""
+
+    def __init__(self):
+        super().__init__(name="WeatherPoller", daemon=True)
+        self._stop = threading.Event()
+
+    def stop(self):
+        self._stop.set()
+
+    def run(self):
+        while not self._stop.is_set():
+            try:
+                self._serve()
+            except Exception as exc:
+                print("[wxr] %s" % exc, flush=True)
+                self._stop.wait(2.0)
+
+    def _serve(self):
+        import ctypes
+        from SimConnect import SimConnect
+        from SimConnect.Enum import SIMCONNECT_RECV_ID
+
+        cloud_id = int(SIMCONNECT_RECV_ID.SIMCONNECT_RECV_ID_CLOUD_STATE)
+        hold = {"raw": None}
+        lock = threading.Lock()
+
+        class _WxSim(SimConnect):
+            def my_dispatch_proc(self, pData, cbData, pContext):
+                try:
+                    if int(pData.contents.dwID) == cloud_id:
+                        raw = ctypes.string_at(pData, int(pData.contents.dwSize))
+                        with lock:
+                            hold["raw"] = raw
+                        return 0
+                    return SimConnect.my_dispatch_proc(self, pData, cbData, pContext)
+                except Exception:
+                    return 0
+
+        sm = _WxSim()
+        print("[wxr] simulator cloud stream on", flush=True)
+        spins = 0
+        while not self._stop.is_set():
+            with _live_lock:
+                data = _live_state.get("data") or {}
+            try:
+                lat = float(data.get("lat") or 0)
+                lon = float(data.get("lon") or 0)
+                alt_ft = float(data.get("alt") or 0)
+                rng = float(data.get("ndRange") or 40)
+                tilt = float(data.get("wxrTilt") or 0)
+            except (TypeError, ValueError):
+                self._stop.wait(0.5)
+                continue
+            if abs(lat) < 0.2:
+                self._stop.wait(0.5)
+                continue
+            rng = max(10.0, min(80.0, rng))
+            dlat = rng / 60.0
+            dlon = rng / (60.0 * max(0.2, math.cos(math.radians(lat))))
+            alt_m = max(0.0, alt_ft * 0.3048 + tilt * 150.0)
+            with lock:
+                hold["raw"] = None
+            sm.dll.WeatherRequestCloudState(
+                sm.hSimConnect,
+                sm.new_request_id().value,
+                lat - dlat, lon - dlon, max(0.0, alt_m - 400.0),
+                lat + dlat, lon + dlon, alt_m + 2500.0,
+                0,
+            )
+            deadline = time.perf_counter() + 0.6
+            raw = None
+            while time.perf_counter() < deadline and not self._stop.is_set():
+                with lock:
+                    raw = hold["raw"]
+                if raw:
+                    break
+                time.sleep(0.02)
+            if raw and len(raw) >= 4096:
+                grid = raw[-4096:]
+                step = rng / 64.0
+                cells = []
+                for iy in range(64):
+                    clat = (lat - dlat) + (iy + 0.5) * (2 * dlat) / 64.0
+                    row = iy * 64
+                    for ix in range(64):
+                        level = grid[row + ix]
+                        if level < 48:
+                            continue
+                        clon = (lon - dlon) + (ix + 0.5) * (2 * dlon) / 64.0
+                        intensity = level / 255.0
+                        cells.append((level, {
+                            "lat": round(clat, 4),
+                            "lon": round(clon, 4),
+                            "r_nm": round(step * 0.9, 2),
+                            "intensity": round(intensity, 2),
+                            "turb": level >= 220,
+                        }))
+                cells.sort(key=lambda item: item[0], reverse=True)
+                published = [item[1] for item in cells[:420]]
+                with _wxr_lock:
+                    global _wxr_cells
+                    _wxr_cells = published
+                spins += 1
+                if spins % 4 == 1:
+                    print("[wxr] live cells %d" % len(published), flush=True)
+            self._stop.wait(0.45)
+        try:
+            sm.exit()
+        except Exception:
+            pass
+
+
+class NetworkPoller(threading.Thread):
+    """Live VATSIM or IVAO pilots near the aircraft. Off leaves the sim list alone."""
+
+    def __init__(self):
+        super().__init__(daemon=True, name="network-traffic")
+        self._stop = threading.Event()
+        self._kick = threading.Event()
+
+    def stop(self):
+        self._stop.set()
+        self._kick.set()
+
+    def kick(self):
+        self._kick.set()
+
+    def run(self):
+        global _net_pilots, _net_error, _net_source
+        while not self._stop.is_set():
+            with _net_lock:
+                mode = _net_mode
+            if mode not in ("vatsim", "ivao"):
+                self._kick.wait(1.0)
+                self._kick.clear()
+                continue
+            with _own_lock:
+                olat, olon = _own_ll
+            if abs(olat) < 0.2:
+                self._kick.wait(1.0)
+                self._kick.clear()
+                continue
+            try:
+                pilots = _fetch_vatsim(olat, olon) if mode == "vatsim" else _fetch_ivao(olat, olon)
+                with _net_lock:
+                    if _net_mode == mode:
+                        _net_pilots = pilots
+                        _net_error = ""
+                        _net_source = mode
+                print("[net] %s %d" % (mode, len(pilots)))
+            except Exception as exc:
+                with _net_lock:
+                    _net_error = "VATSIM-Liste nicht erreichbar." if mode == "vatsim" else "IVAO-Liste nicht erreichbar."
+                print("[net] %s %s" % (mode, type(exc).__name__))
+            self._kick.wait(15.0)
+            self._kick.clear()
+
+
+def _http_json(url: str):
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "FenixDisplay/0.2", "Accept": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+
+def _near_box(lat, lon, olat, olon) -> bool:
+    return abs(lat - olat) <= 1.6 and abs(lon - olon) <= 2.4
+
+
+def _fetch_vatsim(olat: float, olon: float) -> list:
+    payload = _http_json("https://data.vatsim.net/v3/vatsim-data.json")
+    out = []
+    for pilot in payload.get("pilots") or []:
+        try:
+            lat = float(pilot.get("latitude"))
+            lon = float(pilot.get("longitude"))
+            alt = float(pilot.get("altitude") or 0)
+            gs = float(pilot.get("groundspeed") or 0)
+        except (TypeError, ValueError):
+            continue
+        if abs(lat) < 0.2 or not _near_box(lat, lon, olat, olon) or gs < 40:
+            continue
+        out.append({
+            "lat": lat, "lon": lon, "alt": alt, "vs": 0.0,
+            "cs": str(pilot.get("callsign") or "")[:8],
+            "ground": False,
+        })
+    out.sort(key=lambda item: haversine_nm(olat, olon, item["lat"], item["lon"]))
+    return out[:80]
+
+
+def _fetch_ivao(olat: float, olon: float) -> list:
+    payload = _http_json("https://api.ivao.aero/v2/tracker/whazzup")
+    pilots = []
+    if isinstance(payload, dict):
+        clients = payload.get("clients")
+        if isinstance(clients, dict) and isinstance(clients.get("pilots"), list):
+            pilots = clients["pilots"]
+        elif isinstance(payload.get("pilots"), list):
+            pilots = payload["pilots"]
+    elif isinstance(payload, list):
+        pilots = payload
+    out = []
+    for pilot in pilots:
+        if not isinstance(pilot, dict):
+            continue
+        track = pilot.get("lastTrack") if isinstance(pilot.get("lastTrack"), dict) else pilot
+        try:
+            lat = float(track.get("latitude") if track.get("latitude") is not None else track.get("lat"))
+            lon = float(track.get("longitude") if track.get("longitude") is not None else track.get("lon"))
+            alt = float(track.get("altitude") or track.get("alt") or 0)
+            gs = float(track.get("groundSpeed") or track.get("groundspeed") or 0)
+            vs = float(track.get("verticalSpeed") or track.get("vs") or 0)
+        except (TypeError, ValueError):
+            continue
+        if abs(lat) < 0.2 or not _near_box(lat, lon, olat, olon):
+            continue
+        on_ground = track.get("onGround")
+        if on_ground is None:
+            on_ground = track.get("on_ground")
+        if on_ground is True or (on_ground is None and gs < 40):
+            continue
+        out.append({
+            "lat": lat, "lon": lon, "alt": alt, "vs": vs,
+            "cs": str(pilot.get("callsign") or "")[:8],
+            "ground": False,
+        })
+    out.sort(key=lambda item: haversine_nm(olat, olon, item["lat"], item["lon"]))
+    return out[:80]
 
 
 def main():
@@ -8950,6 +9562,15 @@ def main():
     streamer.start()
     traffic = TrafficPoller()
     traffic.start()
+    facilities = FacilityPoller()
+    facilities.start()
+    weather = WeatherPoller()
+    weather.start()
+    global _NET_POLLER
+    _net_load()
+    network = NetworkPoller()
+    _NET_POLLER = network
+    network.start()
     fp_poller = FenixFlightPlanPoller()
     fp_poller.start()
     try:
@@ -8958,6 +9579,9 @@ def main():
         print("Port %s ist schon belegt (%s)." % (PORT, exc))
         fp_poller.stop()
         traffic.stop()
+        facilities.stop()
+        weather.stop()
+        network.stop()
         streamer.stop()
         return
     lan_ip = ""
@@ -8982,6 +9606,9 @@ def main():
     finally:
         fp_poller.stop()
         traffic.stop()
+        facilities.stop()
+        weather.stop()
+        network.stop()
         streamer.stop()
 
 

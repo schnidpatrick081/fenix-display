@@ -1542,9 +1542,17 @@ function mount(tag, hostId, tplId){
 			if (d.ndVord != null) s.fmgc.ndVord = !!d.ndVord;
 			if (d.ndNdb != null) s.fmgc.ndNdb = !!d.ndNdb;
 			if (d.ndArpt != null) s.fmgc.ndArpt = !!d.ndArpt;
+			if (d.ndWxr != null) s.fmgc.ndWxr = !!d.ndWxr;
+			if (d.wxrSys != null && s.wxr) s.wxr.sys = Number(d.wxrSys) | 0;
+			if (d.wxrOn != null && s.wxr) s.wxr.on = !!d.wxrOn;
+			if (d.wxrAuto != null && s.wxr) s.wxr.auto = !!d.wxrAuto;
+			if (d.wxrModeName && s.wxr) s.wxr.mode = String(d.wxrModeName);
+			if (d.wxrTilt != null && s.wxr && !isNaN(Number(d.wxrTilt))) s.wxr.tilt = Number(d.wxrTilt);
+			if (d.terrOnNd != null && s.wxr) s.wxr.terrOnNd = !!d.terrOnNd;
 			if (d.ndNav1 != null) s.fmgc.ndNav1 = Number(d.ndNav1);
 			if (d.ndNav2 != null) s.fmgc.ndNav2 = Number(d.ndNav2);
 			if (d.navNear && typeof d.navNear === "object") s.navNear = d.navNear;
+			if (Array.isArray(d.wxrCells)) s.wxrCells = d.wxrCells;
 			if (d.magVar != null && s.nav) s.nav.magVar = Number(d.magVar);
 			if (d.vor1RelBrg != null && s.nav) s.nav.vor1RelBrg = Number(d.vor1RelBrg);
 			if (d.vor2RelBrg != null && s.nav) s.nav.vor2RelBrg = Number(d.vor2RelBrg);
@@ -2542,9 +2550,17 @@ function mount(tag, hostId, tplId){
 			if (d.ndVord != null) s.fmgc.ndVord = !!d.ndVord;
 			if (d.ndNdb != null) s.fmgc.ndNdb = !!d.ndNdb;
 			if (d.ndArpt != null) s.fmgc.ndArpt = !!d.ndArpt;
+			if (d.ndWxr != null) s.fmgc.ndWxr = !!d.ndWxr;
+			if (d.wxrSys != null && s.wxr) s.wxr.sys = Number(d.wxrSys) | 0;
+			if (d.wxrOn != null && s.wxr) s.wxr.on = !!d.wxrOn;
+			if (d.wxrAuto != null && s.wxr) s.wxr.auto = !!d.wxrAuto;
+			if (d.wxrModeName && s.wxr) s.wxr.mode = String(d.wxrModeName);
+			if (d.wxrTilt != null && s.wxr && !isNaN(Number(d.wxrTilt))) s.wxr.tilt = Number(d.wxrTilt);
+			if (d.terrOnNd != null && s.wxr) s.wxr.terrOnNd = !!d.terrOnNd;
 			if (d.ndNav1 != null) s.fmgc.ndNav1 = Number(d.ndNav1);
 			if (d.ndNav2 != null) s.fmgc.ndNav2 = Number(d.ndNav2);
 			if (d.navNear && typeof d.navNear === "object") s.navNear = d.navNear;
+			if (Array.isArray(d.wxrCells)) s.wxrCells = d.wxrCells;
 			if (d.vor1Freq != null || d.locDev != null || d.hasLoc != null || d.ilsFreq != null
 				|| d.magVar != null || d.vor1RelBrg != null || d.vor2RelBrg != null
 				|| d.adf1RelBrg != null || d.ndNav1 != null) {
@@ -3472,7 +3488,7 @@ function mount(tag, hostId, tplId){
 
 		requestNearest(lat, lon, rangeNm) {
 			const now = (typeof performance !== "undefined" ? performance.now() : Date.now());
-			if (now - this._lastFetch < 2500) return Promise.resolve(this._cache);
+			if (now - this._lastFetch < 200) return Promise.resolve(this._cache);
 			this._lastFetch = now;
 
 			// MSFS native path
@@ -3648,9 +3664,13 @@ function mount(tag, hostId, tplId){
 
 		_onFrame(msg) {
 			const ts = msg && msg.ts ? Number(msg.ts) : 0;
-			// Drop stale/duplicate frames (HTTP poll lagging behind WS)
-			if (ts && ts < this._lastTs) return;
-			if (ts) this._lastTs = ts;
+			const data0 = msg && msg.data;
+			const keepNav = !!(data0 && (
+				(data0.navNear && typeof data0.navNear === "object") ||
+				Array.isArray(data0.wxrCells)
+			));
+			if (ts && ts < this._lastTs && !keepNav) return;
+			if (ts && ts >= (this._lastTs || 0)) this._lastTs = ts;
 
 			this._frameCount++;
 			const t = performance.now();
@@ -3658,6 +3678,10 @@ function mount(tag, hostId, tplId){
 				this.hz = this._frameCount;
 				this._frameCount = 0;
 				this._hzT = t;
+			}
+			if (keepNav && !(msg && msg.micro)) {
+				this._applyFrame(msg);
+				return;
 			}
 			this._pendingMsg = msg;
 			/* additive: ECP page edge → apply immediately (no rAF wait) */
@@ -3834,20 +3858,45 @@ function mount(tag, hostId, tplId){
 				/* Parse at most once per display frame — 60× JSON.parse/s was hitching WebView2 */
 				this.ws.onmessage = (ev) => {
 					this._wsAlive = true;
-					this._rawPending = ev.data;
+					const raw = ev.data;
+					const text = (typeof raw === "string") ? raw : "";
+					if (text.indexOf('"navNear"') >= 0 || text.indexOf('"wxrCells"') >= 0) {
+						this._rawFat = raw;
+					}
+					this._rawPending = raw;
 					if (this._parseRaf) return;
 					this._parseRaf = true;
 					const run = () => {
 						this._parseRaf = false;
-						const raw = this._rawPending;
+						const fat = this._rawFat;
+						const pending = this._rawPending;
+						this._rawFat = null;
 						this._rawPending = null;
-						if (raw == null) return;
-						try {
-							const msg = (typeof raw === "string")
-								? JSON.parse(raw)
-								: JSON.parse(new TextDecoder().decode(raw));
-							this._onFrame(msg);
-						} catch (e) { /* */ }
+						const parse = (payload) => {
+							if (payload == null) return;
+							try {
+								const msg = (typeof payload === "string")
+									? JSON.parse(payload)
+									: JSON.parse(new TextDecoder().decode(payload));
+								const d0 = msg && msg.data;
+								if (d0) {
+									const box = window.__efis || (window.__efis = {});
+									if (d0.ndCstr != null) box.cstr = !!d0.ndCstr;
+									if (d0.ndWpt != null) box.wpt = !!d0.ndWpt;
+									if (d0.ndVord != null) box.vord = !!d0.ndVord;
+									if (d0.ndNdb != null) box.ndb = !!d0.ndNdb;
+									if (d0.ndArpt != null) box.arpt = !!d0.ndArpt;
+									if (d0.ndWxr != null) box.wxr = !!d0.ndWxr;
+									if (d0.terrOnNd != null) box.terr = !!d0.terrOnNd;
+									if (d0.wxrSys != null) box.sys = Number(d0.wxrSys) | 0;
+									if (d0.wxrOn != null) box.wxrOn = !!d0.wxrOn;
+									if (d0.wxrAuto != null) box.auto = !!d0.wxrAuto;
+								}
+								this._onFrame(msg);
+							} catch (e) { /* */ }
+						};
+						if (fat && fat !== pending) parse(fat);
+						parse(pending);
 					};
 					if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
 					else setTimeout(run, 0);
@@ -4373,8 +4422,8 @@ function mount(tag, hostId, tplId){
 
 	_requestNearbyFacilities(lat, lon) {
 		const now = performance.now();
-		/* Normal throttle 3s; filter edge forces _lastSearchMs=0 for an immediate fetch. */
-		if (now - this._lastSearchMs < 3000) return;
+		if (this._fromSim) return;
+		if (now - this._lastSearchMs < 400) return;
 		this._lastSearchMs = now;
 
 		if (this._nav) {
@@ -4458,8 +4507,13 @@ function mount(tag, hostId, tplId){
 	}
 
 	_fetchWxrCells(lat, lon) {
+		const core0 = this._core ? this._core() : null;
+		if (core0 && core0.state && Array.isArray(core0.state.wxrCells)) {
+			this._wxrCells = core0.state.wxrCells;
+			return;
+		}
 		const now = performance.now();
-		if (now - this._wxrLastFetch < 1500) return;
+		if (now - this._wxrLastFetch < 400) return;
 		this._wxrLastFetch = now;
 		/* additive fix: was referencing undefined `core` → threw and blocked WXR draw */
 		const core = this._core ? this._core() : null;
@@ -4483,11 +4537,12 @@ function mount(tag, hostId, tplId){
 	/* Airbus FCOM EGPWS colours — dark / low-alpha so ND stays readable (Fenix look). */
 	_terrBand(relFt, gearDown) {
 		const g = gearDown ? 250 : 500;
-		if (relFt >= 2000) return { fill: "rgba(160,0,0,0.55)", dens: 0.85 };
-		if (relFt >= 1000) return { fill: "rgba(160,140,0,0.48)", dens: 0.75 };
-		if (relFt >= -g) return { fill: "rgba(140,120,0,0.32)", dens: 0.40 };
-		if (relFt >= -1000) return { fill: "rgba(0,90,0,0.28)", dens: 0.38 };
-		if (relFt >= -2000) return { fill: "rgba(0,55,0,0.16)", dens: 0.16 };
+		if (relFt >= 2000) return { fill: "#ff00ff", dens: 0.92 };
+		if (relFt >= 1000) return { fill: "#ff2200", dens: 0.86 };
+		if (relFt >= g) return { fill: "#ffe000", dens: 0.78 };
+		if (relFt >= -g) return { fill: "#c8a000", dens: 0.40 };
+		if (relFt >= -1000) return { fill: "#00d000", dens: 0.72 };
+		if (relFt >= -2000) return { fill: "#007a00", dens: 0.30 };
 		return null;
 	}
 
@@ -4581,8 +4636,9 @@ function mount(tag, hostId, tplId){
 			ctx.closePath();
 		}
 		ctx.clip();
-		ctx.filter = "blur(1.2px)";
-		const step = 28;
+		ctx.filter = "none";
+		const step = 6;
+		const pix = 4;
 		for (let py = cy - R; py < cy + R; py += step) {
 			for (let px = cx - R; px < cx + R; px += step) {
 				const dx = px - cx;
@@ -4593,22 +4649,16 @@ function mount(tag, hostId, tplId){
 				const distN = distPx / R;
 				const wx = cosH * dx + sinH * dy;
 				const wy = -sinH * dx + cosH * dy;
-				const n = this._terrNoise2(wx * 0.7 + seed * 0.01, wy * 0.7 - seed * 0.007, seed);
-				const peak = Math.max(0, n);
-				if (peak < 0.32) continue;
-				const elev = gnd + peak * peak * (1600 + distN * 3000);
+				const n = this._terrNoise2(wx * 0.11 + seed * 0.01, wy * 0.11 - seed * 0.007, seed);
+				const elev = altFt - 700 + n * 1600 + distN * 500;
 				const band = this._terrBand(elev - altFt, gearDown);
 				if (!band) continue;
 				const cellX = (px / step) | 0;
 				const cellY = (py / step) | 0;
 				const dither = ((cellX * 13 + cellY * 29 + (seed & 255)) & 255) / 255;
 				if (dither > band.dens) continue;
-				const rw = step * (0.7 + peak * 0.6);
-				const rh = step * (0.55 + peak * 0.5);
 				ctx.fillStyle = band.fill;
-				ctx.beginPath();
-				ctx.ellipse(px, py, rw, rh, 0, 0, Math.PI * 2);
-				ctx.fill();
+				ctx.fillRect(px - pix * 0.5, py - pix * 0.5, pix, pix);
 			}
 		}
 		ctx.filter = "none";
@@ -4704,6 +4754,26 @@ function mount(tag, hostId, tplId){
 
 			// Draw a thin wedge of returns along the sweep
 			const wedge = 3.5;
+			const stamp = this._wxrCells.length
+				? (this._wxrCells.length + ":" + this._wxrCells[0].lat + ":" + this._wxrCells[this._wxrCells.length - 1].lon)
+				: "0";
+			if (stamp !== this._wxrStamp) {
+				this._wxrStamp = stamp;
+				for (let i = 0; i < this._wxrCells.length; i++) {
+					const cell = this._wxrCells[i];
+					const p = this.latLonToScreen(cell.lat, cell.lon, acLat, acLon, hdg, false);
+					if (p.distNm > this._rangeNm * 1.05) continue;
+					const col = this._wxrColor(cell.intensity, turb);
+					if (!col) continue;
+					const rr = Math.max(6, (cell.r_nm / this._rangeNm) * maxR);
+					pctx.fillStyle = col;
+					pctx.globalAlpha = 0.85;
+					pctx.beginPath();
+					pctx.arc(p.x, p.y, rr, 0, Math.PI * 2);
+					pctx.fill();
+					pctx.globalAlpha = 1;
+				}
+			}
 			for (let i = 0; i < this._wxrCells.length; i++) {
 				const cell = this._wxrCells[i];
 				const p = this.latLonToScreen(cell.lat, cell.lon, acLat, acLon, hdg, false);
@@ -4897,12 +4967,64 @@ function mount(tag, hostId, tplId){
 		};
 	}
 
+	_drawTraffic(g, acLat, acLon, hdg, northUp) {
+		const liveSt = this._core() ? this._core().snapshot() : null;
+		const ownAlt = (liveSt && liveSt.flight && liveSt.flight.alt != null) ? Number(liveSt.flight.alt) : null;
+		const traffic = (liveSt && liveSt.flight && liveSt.flight.traffic) || [];
+		for (let ti = 0; ti < traffic.length; ti++) {
+			const ac = traffic[ti];
+			if (!ac || ac.lat == null || ac.lon == null) continue;
+			const tp = this.latLonToScreen(Number(ac.lat), Number(ac.lon), acLat, acLon, hdg, northUp);
+			if (tp.distNm < 0.08 || tp.distNm > this._rangeNm * 1.05) continue;
+			const d = 18;
+			g.appendChild(this._svg("polygon", {
+				points: tp.x + "," + (tp.y - d) + " " + (tp.x + d) + "," + tp.y + " " + tp.x + "," + (tp.y + d) + " " + (tp.x - d) + "," + tp.y,
+				fill: "#ffcc00", stroke: "#ffcc00", "stroke-width": "2.4"
+			}));
+			if (ac.cs) {
+				const cs = this._svg("text", {
+					x: tp.x + 26, y: tp.y + 5,
+					fill: "#ffcc00", "text-anchor": "start", "font-size": "16",
+					"font-family": "Consolas,monospace", "font-weight": "700"
+				});
+				cs.textContent = String(ac.cs).slice(0, 8);
+				g.appendChild(cs);
+			}
+			if (ownAlt == null || ac.alt == null) continue;
+			const rel = Math.round((Number(ac.alt) - ownAlt) / 100);
+			const abs = Math.abs(rel);
+			const label = (rel > 0 ? "+" : rel < 0 ? "-" : "") + (abs < 10 ? "0" : "") + String(abs);
+			const above = rel >= 0;
+			const tt = this._svg("text", {
+				x: tp.x, y: above ? tp.y - 24 : tp.y + 34,
+				fill: "#ffcc00", "text-anchor": "middle", "font-size": "22",
+				"font-family": "Consolas,monospace", "font-weight": "700"
+			});
+			tt.textContent = label;
+			g.appendChild(tt);
+			const tvs = Number(ac.vs);
+			if (tvs >= 500 || tvs <= -500) {
+				const up = tvs >= 500;
+				const ax = tp.x + 22;
+				const ay = above ? tp.y - 22 : tp.y + 18;
+				const tip = up ? ay - 10 : ay + 10;
+				g.appendChild(this._svg("polygon", {
+					points: ax + "," + tip + " " + (ax - 6) + "," + ay + " " + (ax + 6) + "," + ay,
+					fill: "#ffcc00"
+				}));
+			}
+		}
+	}
+
 	_drawOverlays(acLat, acLon, hdg) {
 		const g = this._modeRose ? this._els.roseOverlays : this._els.arcOverlays;
 		this._clear(g);
 		if (!g) return;
 		/* Fenix ROSE VOR / ROSE ILS: set_show_map=false — only rose + VOR/ILS needles. */
-		if (this._mapHidden) return;
+		if (this._mapHidden) {
+			this._drawTraffic(g, acLat, acLon, hdg, false);
+			return;
+		}
 
 		const o0 = this._mapOrigin();
 		const ox = o0.x;
@@ -5064,11 +5186,14 @@ function mount(tag, hostId, tplId){
 		const filtSt = filtCore ? filtCore.snapshot() : null;
 		const filt = (filtSt && filtSt.fmgc) ? filtSt.fmgc : {};
 		/* EFIS PB lit = show layer (Fenix). Unset keeps prior always-on for ARPT/VOR. */
-		const showArpt = (filt.ndArpt == null) ? true : !!filt.ndArpt;
-		const showVor = (filt.ndVord == null) ? true : !!filt.ndVord;
-		const showNdb = !!filt.ndNdb;
-		const showWpt = !!filt.ndWpt;
+		const box = (typeof window !== "undefined" && window.__efis) ? window.__efis : null;
+		const showArpt = box && box.arpt != null ? !!box.arpt : ((filt.ndArpt == null) ? true : !!filt.ndArpt);
+		const showVor = box && box.vord != null ? !!box.vord : ((filt.ndVord == null) ? true : !!filt.ndVord);
+		const showNdb = box && box.ndb != null ? !!box.ndb : !!filt.ndNdb;
+		const showWpt = box && box.wpt != null ? !!box.wpt : !!filt.ndWpt;
+		if (box && box.cstr != null && filtSt && filtSt.fmgc) filtSt.fmgc.ndCstr = !!box.cstr;
 		const liveNear = filtSt && filtSt.navNear;
+		if (liveNear && liveNear.live) this._fromSim = true;
 		if (liveNear) {
 			if (liveNear.airports) this._facilities.airports = liveNear.airports;
 			if (liveNear.vors) this._facilities.vors = liveNear.vors;
@@ -5146,38 +5271,7 @@ function mount(tag, hostId, tplId){
 			}
 		}
 
-		const liveSt = this._core() ? this._core().snapshot() : null;
-		const ownAlt = (liveSt && liveSt.flight && liveSt.flight.alt != null) ? Number(liveSt.flight.alt) : null;
-		const traffic = (liveSt && liveSt.flight && liveSt.flight.traffic) || [];
-		for (let ti = 0; ti < traffic.length; ti++) {
-			const ac = traffic[ti];
-			if (!ac || ac.lat == null || ac.lon == null) continue;
-			const tp = this.latLonToScreen(Number(ac.lat), Number(ac.lon), acLat, acLon, hdg, northUpOv);
-			if (tp.distNm < 0.08 || tp.distNm > this._rangeNm * 1.05) continue;
-			g.appendChild(this._svg("circle", {
-				cx: tp.x, cy: tp.y, r: 4.5, fill: "#ffffff"
-			}));
-			if (ownAlt == null || ac.alt == null) continue;
-			const rel = Math.round((Number(ac.alt) - ownAlt) / 100);
-			const label = (rel > 0 ? "+" : rel < 0 ? "-" : "") + String(Math.abs(rel));
-			const above = rel >= 0;
-			const tt = this._svg("text", {
-				x: tp.x + 8, y: above ? tp.y - 8 : tp.y + 16,
-				fill: "#ffffff", class: "nd-wpt-label"
-			});
-			tt.textContent = label;
-			g.appendChild(tt);
-			const tvs = Number(ac.vs);
-			if (tvs >= 500 || tvs <= -500) {
-				const up = tvs >= 500;
-				const ay = above ? tp.y - 14 : tp.y + 10;
-				const tip = up ? ay - 7 : ay + 7;
-				g.appendChild(this._svg("polygon", {
-					points: (tp.x + 22) + "," + tip + " " + (tp.x + 18) + "," + ay + " " + (tp.x + 26) + "," + ay,
-					fill: "#ffffff"
-				}));
-			}
-		}
+		this._drawTraffic(g, acLat, acLon, hdg, northUpOv);
 
 		/* Fenix navaidMode: 0=OFF 1=ADF 2=VOR — needles + corner info */
 		if (!northUpOv && !this._planMode) {
@@ -5596,7 +5690,8 @@ function mount(tag, hostId, tplId){
 			this._els.gpsPrimary.style.display = showGps ? "block" : "none";
 			this._els.gpsPrimary.textContent = showGps ? "GPS PRIMARY" : "";
 		}
-		const terrOn = !!(st && st.wxr && st.wxr.terrOnNd);
+		const efisBox = (typeof window !== "undefined" && window.__efis) ? window.__efis : null;
+		const terrOn = (efisBox && efisBox.terr != null) ? !!efisBox.terr : !!(st && st.wxr && st.wxr.terrOnNd);
 		this._terrOnNd = terrOn;
 		if (this._els.terrLegend) {
 			this._els.terrLegend.style.display = (terrOn && !this._planMode) ? "block" : "none";
@@ -5851,7 +5946,7 @@ function mount(tag, hostId, tplId){
 			this._mapHidden ? 1 : 0
 		].join("|");
 		const nowOv = performance.now();
-		if (ovKey !== this._lastOvKey || !this._lastOvMs || (nowOv - this._lastOvMs) > 160) {
+		if (ovKey !== this._lastOvKey || !this._lastOvMs || (nowOv - this._lastOvMs) > 80) {
 			this._drawOverlays(mapLat, mapLon, mapHdg);
 			this._lastOvKey = ovKey;
 			this._lastOvMs = nowOv;
@@ -5859,11 +5954,12 @@ function mount(tag, hostId, tplId){
 
 		this._readWxrControls();
 		/* additive WXR gate AFTER read — pedestal SYS / AUTO / EFIS; never force-off on lagged ndWxr alone */
-		const ndWxrOn = st ? !!st.fmgc.ndWxr : false;
+		const efisW = (typeof window !== "undefined" && window.__efis) ? window.__efis : null;
+		const ndWxrOn = (efisW && efisW.wxr != null) ? !!efisW.wxr : (st ? !!st.fmgc.ndWxr : false);
 		const wxrAuto = !!(st && st.wxr && st.wxr.auto);
 		const pedSys = (st && st.wxr && st.wxr.sys != null) ? (Number(st.wxr.sys) | 0) : (this._wxrSys || 0);
 		let wxrSysLive = Math.max(pedSys, this._wxrSys | 0);
-		if (wxrAuto && wxrSysLive < 1) wxrSysLive = 1;
+		if ((wxrAuto || ndWxrOn) && wxrSysLive < 1) wxrSysLive = 1;
 		const wxrActive = !this._terrOnNd && wxrSysLive >= 1 && (
 			ndWxrOn || wxrAuto || pedSys >= 1 || !!(st && st.wxr && st.wxr.on)
 		);
@@ -5944,6 +6040,19 @@ registerInstrument("myowna320-nd-element", MyOwnA320ND);
       const r=await fetch("/api/live/state?aircraft=fenix",{cache:"no-store"});
       const j=await r.json();
       const live=j&&(j.data||j);
+      if(live){
+        const box=window.__efis||(window.__efis={});
+        if(live.ndCstr!=null) box.cstr=!!live.ndCstr;
+        if(live.ndWpt!=null) box.wpt=!!live.ndWpt;
+        if(live.ndVord!=null) box.vord=!!live.ndVord;
+        if(live.ndNdb!=null) box.ndb=!!live.ndNdb;
+        if(live.ndArpt!=null) box.arpt=!!live.ndArpt;
+        if(live.ndWxr!=null) box.wxr=!!live.ndWxr;
+        if(live.terrOnNd!=null) box.terr=!!live.terrOnNd;
+        if(live.wxrSys!=null) box.sys=live.wxrSys;
+        if(live.wxrOn!=null) box.wxrOn=!!live.wxrOn;
+        if(live.wxrAuto!=null) box.auto=!!live.wxrAuto;
+      }
       const next=want(live&&live.swXfr);
       if(next===showing||!pages[next]) return;
       busy=true;

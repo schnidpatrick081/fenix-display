@@ -26,11 +26,17 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
-LAUNCHER_DIR = Path(__file__).resolve().parent
+def _bundle_root() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(getattr(sys, "_MEIPASS"))
+    return Path(__file__).resolve().parents[2]
+
+
+PROJECT = _bundle_root()
+TOOLS = PROJECT / "tools"
+LAUNCHER_DIR = TOOLS / "launcher"
 if str(LAUNCHER_DIR) not in sys.path:
     sys.path.insert(0, str(LAUNCHER_DIR))
-TOOLS = LAUNCHER_DIR.parent
-PROJECT = TOOLS.parent
 # Installer (Program Files) is read-only. Each PC keeps its own layout here.
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or str(LAUNCHER_DIR)) / "MyOwnA320"
 try:
@@ -833,6 +839,7 @@ class LauncherApi:
         threading.Thread(target=_chrome_keeper_loop, daemon=True).start()
         threading.Thread(target=self._seat_heartbeat, daemon=True).start()
         threading.Thread(target=self._promote_when_server_up, daemon=True).start()
+        threading.Thread(target=self._push_network, daemon=True).start()
 
     def _origin(self) -> str:
         return _normalize_origin(self.cfg.get("serverUrl") or DEFAULT_ORIGIN)
@@ -844,9 +851,49 @@ class LauncherApi:
             seat = "sim"
         cfg["seat"] = seat
         cfg["clientMode"] = bool(self.client_mode) or seat in ("captain", "fo")
+        network = str(cfg.get("network") or "msfs").lower()
+        if network == "off":
+            network = "msfs"
+        cfg["network"] = network if network in ("msfs", "vatsim", "ivao") else "msfs"
         if seat == "sim" and not self.client_mode:
             cfg["serverUrl"] = DEFAULT_ORIGIN
         return cfg
+
+    def set_network(self, mode: str):
+        mode = str(mode or "msfs").lower()
+        if mode == "off":
+            mode = "msfs"
+        if mode not in ("msfs", "vatsim", "ivao"):
+            mode = "msfs"
+        self.cfg["network"] = mode
+        _save_layout(self.cfg)
+        err = ""
+        try:
+            body = json.dumps({"mode": mode}).encode("utf-8")
+            req = urllib.request.Request(
+                self._origin() + "/api/traffic/network",
+                data=body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            urllib.request.urlopen(req, timeout=1.5).read()
+        except Exception as exc:
+            err = str(exc)
+        return {"ok": not err, "mode": mode, "error": err}
+
+    def _push_network(self):
+        mode = str(self.cfg.get("network") or "msfs")
+        for _ in range(40):
+            if self._closing:
+                return
+            time.sleep(0.5)
+            try:
+                if not _server_up(self._origin(), timeout=0.4):
+                    continue
+            except Exception:
+                continue
+            self.set_network(mode)
+            return
 
     def set_seat(self, role: str):
         role = str(role or "sim").lower()
@@ -940,6 +987,14 @@ class LauncherApi:
         script = TOOLS / "server" / "preview_server.py"
         if not script.is_file():
             return {"ok": False, "running": False, "message": "preview_server.py fehlt"}
+        if getattr(sys, "frozen", False):
+            import preview_server
+            threading.Thread(target=preview_server.main, name="fenix-server", daemon=True).start()
+            for _ in range(25):
+                time.sleep(0.2)
+                if _server_up(DEFAULT_ORIGIN, timeout=0.5):
+                    return {"ok": True, "running": True, "message": "Server läuft"}
+            return {"ok": False, "running": False, "message": "Server startet nicht"}
         flags = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)
         log_path = DATA_DIR / "preview_server.log"
         try:
@@ -1343,6 +1398,16 @@ class LauncherApi:
             self._close_one(du)
         _close_display_windows()
         return True
+
+    def resize_main(self, width, height):
+        win = getattr(self, "_main", None)
+        if win is None:
+            return False
+        try:
+            win.resize(int(width), int(height))
+            return True
+        except Exception:
+            return False
 
     def get_app_info(self):
         try:

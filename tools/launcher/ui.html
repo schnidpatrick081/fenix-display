@@ -12,6 +12,9 @@
   .pop{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:20}
   .pop.show{display:flex}
   .pop .card{width:min(460px,calc(100% - 36px));background:#171c22;border:1px solid #2c3640;border-radius:12px;padding:16px}
+  #popUpdate .card{width:min(900px,calc(100% - 28px));max-height:calc(100% - 28px);padding:22px;font-size:16px}
+  #popUpdate p,#popUpdate li{font-size:16px;line-height:1.45}
+  #popUpdate .loglist{max-height:560px}
   .pop h2{margin:0 0 10px;font-size:16px;color:#fff}
   .pop p{margin:0 0 8px;color:#c5ced6;white-space:pre-wrap}
   .loglist{max-height:280px;overflow:auto;display:flex;flex-direction:column;gap:10px}
@@ -35,6 +38,7 @@
   .tabs{display:flex;gap:6px}
   .tabs button{flex:1}
   .tabs button.on{background:#1d3a24;border-color:#3d7a4a;color:#9dffb0}
+  #netMsfs.on,#netVatsim.on,#netIvao.on{background:#1d3a24;border-color:#3d7a4a;color:#9dffb0}
   .page{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto}
   .seat{background:#151b28;border:1px solid #2a3348;border-radius:6px;padding:8px 10px}
   .seat .head{display:flex;align-items:center;justify-content:space-between;font-weight:700}
@@ -99,6 +103,13 @@
         </select>
       </label>
     </div>
+    <div class="row">
+      <span data-i18n="netLabel">Online-Verkehr</span>
+      <button type="button" id="netMsfs" data-i18n="netMsfs">MSFS Verkehr</button>
+      <button type="button" id="netVatsim">VATSIM</button>
+      <button type="button" id="netIvao">IVAO</button>
+    </div>
+    <div class="hint" id="netHint" data-i18n="netHint">MSFS Verkehr zeigt die Flugzeuge aus dem Simulator. VATSIM oder IVAO zeichnet die Flugzeuge dieses Netzes in der Nähe dazu. Ein Flugzeug, das schon im Simulator steht, wird nicht zweimal gezeichnet.</div>
     <div id="linkList" style="display:flex;flex-direction:column;gap:8px"></div>
   </div>
   <div class="status" id="status"></div>
@@ -154,6 +165,9 @@ const I18N = {
     lanHint: "Andere PCs tragen die Adresse dieses PCs ein.",
     suitHint: "Suit: PFD · ND · Upper ECAM · Lower ECAM · PFD FO · ND FO · ISIS · EFB Captain. Ctrl+Mausrad = Zoom.",
     linkHint: "Sim-PC ist diese Main. Captain und FO wählen ihren Platz und tragen hier die Adresse des Sim-PCs ein. Grün = das Fenster hängt an der Main. Rot = nicht gekoppelt.",
+    netLabel: "Online-Verkehr", netMsfs: "MSFS Verkehr",
+    netHint: "MSFS Verkehr zeigt die Flugzeuge aus dem Simulator. VATSIM oder IVAO zeichnet die Flugzeuge dieses Netzes in der Nähe dazu. Ein Flugzeug, das schon im Simulator steht, wird nicht zweimal gezeichnet.",
+    netSaved: "Online-Verkehr: ", netFail: "Die Auswahl ist gespeichert. Der Server hat sie noch nicht übernommen.",
     thisPc: "Dieser PC", seatSim: "Sim-PC", langHint: "Sprache der Hauptseite.",
     tabHelpAbout: "Hilfe", tabHelpLink: "Verbindung",
     helpBody: "Designed by feltypaede.\nKein Capture, kein Popout, kein Glassout.\nAlles selbst gezeichnet.\nDie Daten kommen nur über Port und Server von Fenix.",
@@ -194,6 +208,9 @@ const I18N = {
     lanHint: "Other PCs use this PC's address.",
     suitHint: "Suite: PFD · ND · Upper ECAM · Lower ECAM · PFD FO · ND FO · ISIS · EFB Captain. Ctrl+mouse wheel = zoom.",
     linkHint: "The sim PC is this main window. Captain and FO pick their seat and enter the sim PC address here. Green = the window is linked to the main. Red = not linked.",
+    netLabel: "Online traffic", netMsfs: "MSFS traffic",
+    netHint: "MSFS traffic shows the aircraft from the simulator. VATSIM or IVAO adds that network's aircraft nearby. An aircraft already in the simulator is not drawn twice.",
+    netSaved: "Online traffic: ", netFail: "The choice is saved. The server has not taken it yet.",
     thisPc: "This PC", seatSim: "Sim PC", langHint: "Language of the main window.",
     tabHelpAbout: "Help", tabHelpLink: "Connection",
     helpBody: "Designed by feltypaede.\nNo capture, no popout, no glassout.\nEverything is drawn by us.\nData comes from Fenix only through the port and the server.",
@@ -261,7 +278,13 @@ function showHelpPane(which) {
 }
 document.getElementById("tabHelpAbout").onclick = () => showHelpPane("about");
 document.getElementById("tabHelpLink").onclick = () => showHelpPane("link");
-document.getElementById("menuUpdate").onclick = () => { openPop("popUpdate"); loadChangelog(); };
+function sizeMain(w, h) {
+  try {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.resize_main)
+      window.pywebview.api.resize_main(w, h);
+  } catch (e) {}
+}
+document.getElementById("menuUpdate").onclick = () => { openPop("popUpdate"); sizeMain(980, 820); loadChangelog(); };
 function showUpdatePane(which) {
   const update = which === "update";
   document.getElementById("paneUpdate").style.display = update ? "block" : "none";
@@ -302,7 +325,11 @@ async function loadChangelog() {
 document.getElementById("langDe").onclick = () => setLang("de");
 document.getElementById("langEn").onclick = () => setLang("en");
 document.querySelectorAll("[data-close]").forEach((btn) => {
-  btn.onclick = () => closePop(btn.getAttribute("data-close"));
+  btn.onclick = () => {
+    const id = btn.getAttribute("data-close");
+    closePop(id);
+    if (id === "popUpdate") sizeMain(560, 600);
+  };
 });
 function sameVersion(a, b) {
   return String(a || "").replace(/^v/i, "") === String(b || "").replace(/^v/i, "");
@@ -383,6 +410,7 @@ async function loadCfg() {
   const seat = cfg.seat || "sim";
   const seatEl = document.getElementById("seatRole");
   if (seatEl) seatEl.value = seat;
+  paintNetwork(cfg.network || "msfs");
   const sel = new Set(cfg.selected || []);
   document.querySelectorAll("input[data-du]").forEach(cb => {
     cb.checked = sel.size ? sel.has(cb.getAttribute("data-du")) : true;
@@ -533,6 +561,26 @@ async function refreshLinks() {
 
 document.getElementById("tabDisplays").onclick = () => showTab("displays");
 document.getElementById("tabLink").onclick = () => showTab("link");
+function paintNetwork(mode) {
+  const map = { msfs: "netMsfs", off: "netMsfs", vatsim: "netVatsim", ivao: "netIvao" };
+  Object.keys(map).forEach(key => {
+    const el = document.getElementById(map[key]);
+    if (el) el.classList.toggle("on", key === mode);
+  });
+}
+
+async function chooseNetwork(mode) {
+  paintNetwork(mode);
+  if (!window.pywebview || !window.pywebview.api || !window.pywebview.api.set_network) return;
+  const r = await window.pywebview.api.set_network(mode);
+  const label = mode === "vatsim" ? "VATSIM" : mode === "ivao" ? "IVAO" : t("netMsfs");
+  document.getElementById("status").textContent = (r && r.ok) ? (t("netSaved") + label) : t("netFail");
+}
+
+document.getElementById("netMsfs").onclick = () => chooseNetwork("msfs");
+document.getElementById("netVatsim").onclick = () => chooseNetwork("vatsim");
+document.getElementById("netIvao").onclick = () => chooseNetwork("ivao");
+
 document.getElementById("seatRole").addEventListener("change", async () => {
   if (!window.pywebview || !window.pywebview.api || !window.pywebview.api.set_seat) return;
   const role = document.getElementById("seatRole").value;

@@ -147,6 +147,13 @@ _live_state: dict[str, Any] = {
 }
 _ws_clients: list = []
 _ws_clients_lock = threading.Lock()
+_traffic_lock = threading.Lock()
+_traffic_list: list = []
+
+
+def _traffic_now() -> list:
+    with _traffic_lock:
+        return list(_traffic_list)
 _LINK_PANELS = {
     "pfd": "PFD",
     "nd": "ND",
@@ -3219,6 +3226,7 @@ class SimConnectStreamer(threading.Thread):
                             "hdg": data.get("hdg"), "pitch": data.get("pitch"), "bank": data.get("bank"),
                             "track": data.get("track"),
                             "lat": data.get("lat"), "lon": data.get("lon"),
+                            "traffic": _traffic_now(),
                             "gs": data.get("gs"), "tas": data.get("tas"), "mach": data.get("mach"),
                             "accelZ": data.get("accelZ"),
                             "windDir": data.get("windDir"), "windVel": data.get("windVel"),
@@ -3420,6 +3428,7 @@ class SimConnectStreamer(threading.Thread):
                             "hdg": data.get("hdg"), "pitch": data.get("pitch"), "bank": data.get("bank"),
                             "track": data.get("track"),
                             "lat": data.get("lat"), "lon": data.get("lon"),
+                            "traffic": _traffic_now(),
                             "gs": data.get("gs"), "tas": data.get("tas"), "mach": data.get("mach"),
                             "accelZ": data.get("accelZ"), "slip": data.get("slip"),
                             "windDir": data.get("windDir"), "windVel": data.get("windVel"),
@@ -8789,6 +8798,144 @@ def _repair_stdio() -> None:
             setattr(sys, name, open(os.devnull, "w", encoding="utf-8", errors="replace"))
 
 
+class TrafficPoller(threading.Thread):
+    """Other aircraft from the simulator: position, altitude, vertical speed."""
+
+    def __init__(self):
+        super().__init__(name="TrafficPoller", daemon=True)
+        self._stop = threading.Event()
+
+    def stop(self):
+        self._stop.set()
+
+    def run(self):
+        while not self._stop.is_set():
+            try:
+                self._serve()
+            except Exception as exc:
+                print("[traffic] %s" % exc, flush=True)
+                self._stop.wait(2.0)
+
+    def _serve(self):
+        from ctypes import POINTER, c_double, c_float, cast
+        from SimConnect import SimConnect
+        from SimConnect.Constants import SIMCONNECT_UNUSED
+        from SimConnect.Enum import (
+            SIMCONNECT_DATATYPE,
+            SIMCONNECT_RECV_ID,
+            SIMCONNECT_RECV_SIMOBJECT_DATA_BYTYPE,
+            SIMCONNECT_SIMOBJECT_TYPE,
+        )
+
+        found: list = []
+        lock = threading.Lock()
+        expect = {"n": 0}
+
+        class _TrafficSim(SimConnect):
+            def my_dispatch_proc(self, pData, cbData, pContext):
+                try:
+                    if pData.contents.dwID != SIMCONNECT_RECV_ID.SIMCONNECT_RECV_ID_SIMOBJECT_DATA_BYTYPE:
+                        return 0
+                    obj = cast(pData, POINTER(SIMCONNECT_RECV_SIMOBJECT_DATA_BYTYPE)).contents
+                    if int(obj.dwRequestID) != getattr(self, "_treq", -1):
+                        return 0
+                    if int(obj.dwObjectID) == 0:
+                        expect["n"] = int(obj.dwoutof)
+                        return 0
+                    n = int(obj.dwDefineCount)
+                    if n <= 0:
+                        return 0
+                    n = min(4, n)
+                    vals = cast(obj.dwData, POINTER(c_double * n)).contents
+                    row = [float(vals[i]) for i in range(n)]
+                    with lock:
+                        found.append(row)
+                        expect["n"] = int(obj.dwoutof)
+                except Exception:
+                    return 0
+                return 0
+
+        sm = _TrafficSim()
+        def_id = sm.new_def_id()
+        for datum, unit in (
+            (b"PLANE LATITUDE", b"degrees"),
+            (b"PLANE LONGITUDE", b"degrees"),
+            (b"PLANE ALTITUDE", b"feet"),
+            (b"VERTICAL SPEED", b"feet per minute"),
+        ):
+            err = sm.dll.AddToDataDefinition(
+                sm.hSimConnect, def_id.value, datum, unit,
+                SIMCONNECT_DATATYPE.SIMCONNECT_DATATYPE_FLOAT64,
+                c_float(0), SIMCONNECT_UNUSED,
+            )
+            if not sm.IsHR(err, 0):
+                raise RuntimeError("traffic datum rejected")
+        req = sm.new_request_id()
+        sm._treq = int(req.value)
+        radius = 160 * 1852
+        print("[traffic] simulator aircraft stream on", flush=True)
+        while not self._stop.is_set():
+            with lock:
+                found.clear()
+                expect["n"] = 0
+            sm.dll.RequestDataOnSimObjectType(
+                sm.hSimConnect,
+                req.value,
+                def_id.value,
+                radius,
+                SIMCONNECT_SIMOBJECT_TYPE.SIMCONNECT_SIMOBJECT_TYPE_AIRCRAFT,
+            )
+            deadline = time.perf_counter() + 0.35
+            while time.perf_counter() < deadline and not self._stop.is_set():
+                with lock:
+                    total = expect["n"]
+                    got = len(found)
+                if total and got >= total:
+                    break
+                time.sleep(0.02)
+            with lock:
+                rows = list(found)
+            self._publish(rows)
+            self._stop.wait(0.4)
+
+    def _publish(self, rows: list) -> None:
+        own_lat = own_lon = None
+        with _live_lock:
+            data = _live_state.get("data") or {}
+            if data.get("lat") is not None and data.get("lon") is not None:
+                own_lat = float(data["lat"])
+                own_lon = float(data["lon"])
+        out = []
+        for row in rows:
+            if len(row) < 3:
+                continue
+            lat, lon, alt = row[0], row[1], row[2]
+            vs = row[3] if len(row) > 3 else 0.0
+            if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+                continue
+            if abs(lat) < 0.01 and abs(lon) < 0.01:
+                continue
+            if own_lat is not None:
+                nm_n = (lat - own_lat) * 60.0
+                nm_e = (lon - own_lon) * 60.0 * math.cos((own_lat + lat) * 0.5 * math.pi / 180.0)
+                dist = (nm_n * nm_n + nm_e * nm_e) ** 0.5
+                if dist < 0.08 or dist > 170.0:
+                    continue
+            else:
+                dist = 0.0
+            out.append((dist, {
+                "lat": round(lat, 5),
+                "lon": round(lon, 5),
+                "alt": int(round(alt)),
+                "vs": int(round(vs)),
+            }))
+        out.sort(key=lambda item: item[0])
+        published = [item[1] for item in out[:40]]
+        global _traffic_list
+        with _traffic_lock:
+            _traffic_list = published
+
+
 def main():
     global _STREAMER
     _repair_stdio()
@@ -8801,6 +8948,8 @@ def main():
     streamer = SimConnectStreamer()
     _STREAMER = streamer
     streamer.start()
+    traffic = TrafficPoller()
+    traffic.start()
     fp_poller = FenixFlightPlanPoller()
     fp_poller.start()
     try:
@@ -8808,6 +8957,7 @@ def main():
     except OSError as exc:
         print("Port %s ist schon belegt (%s)." % (PORT, exc))
         fp_poller.stop()
+        traffic.stop()
         streamer.stop()
         return
     lan_ip = ""
@@ -8831,6 +8981,7 @@ def main():
         httpd.serve_forever()
     finally:
         fp_poller.stop()
+        traffic.stop()
         streamer.stop()
 
 

@@ -1,6 +1,22 @@
 {
   "entries": [
     {
+      "version": "0.2.2",
+      "date": "2026-12-04",
+      "items": {
+        "de": [
+          "ND zeigt andere Flugzeuge aus dem Simulator als Punkt mit Höhenunterschied.",
+          "Steigt oder sinkt ein Flugzeug, steht ein Pfeil neben der Höhe.",
+          "Die Hauptseite übernimmt eine höhere Versionsnummer, schließt sich und öffnet sich mit dieser Nummer neu."
+        ],
+        "en": [
+          "The ND shows other aircraft from the simulator as a dot with the altitude difference.",
+          "A climbing or descending aircraft has an arrow beside the altitude.",
+          "The main window takes a higher version, closes, and opens again on that version."
+        ]
+      }
+    },
+    {
       "version": "0.2.1",
       "date": "2026-12-04",
       "items": {

@@ -1498,6 +1498,7 @@ function mount(tag, hostId, tplId){
 			if (d.vs != null) snap("vs", d.vs);
 			if (d.track != null) f.track = d.track;
 			if (d.lat != null) f.lat = d.lat;
+			if (Array.isArray(d.traffic)) f.traffic = d.traffic;
 			if (d.lon != null) f.lon = d.lon;
 			if (d.gs != null) f.gs = d.gs;
 			if (d.tas != null) f.tas = d.tas;
@@ -1887,6 +1888,7 @@ function mount(tag, hostId, tplId){
 			if (this._liveLock) this._liveSmoothed = true;
 			if (d.track != null) f.track = (d.gs != null && d.gs < 1) ? f.hdg : d.track;
 			if (d.lat != null) f.lat = d.lat;
+			if (Array.isArray(d.traffic)) f.traffic = d.traffic;
 			if (d.lon != null) f.lon = d.lon;
 			if (d.slip != null) f.slip = Number(d.slip);
 			if (d.markerOm != null || d.markerMm != null || d.markerIm != null) {
@@ -5141,6 +5143,39 @@ function mount(tag, hostId, tplId){
 				const t = this._svg("text", { x: p.x + 12, y: p.y + 4, class: "nd-wpt-label" });
 				t.textContent = w.icao || w.ident || "";
 				g.appendChild(t);
+			}
+		}
+
+		const liveSt = this._core() ? this._core().snapshot() : null;
+		const ownAlt = (liveSt && liveSt.flight && liveSt.flight.alt != null) ? Number(liveSt.flight.alt) : null;
+		const traffic = (liveSt && liveSt.flight && liveSt.flight.traffic) || [];
+		for (let ti = 0; ti < traffic.length; ti++) {
+			const ac = traffic[ti];
+			if (!ac || ac.lat == null || ac.lon == null) continue;
+			const tp = this.latLonToScreen(Number(ac.lat), Number(ac.lon), acLat, acLon, hdg, northUpOv);
+			if (tp.distNm < 0.08 || tp.distNm > this._rangeNm * 1.05) continue;
+			g.appendChild(this._svg("circle", {
+				cx: tp.x, cy: tp.y, r: 4.5, fill: "#ffffff"
+			}));
+			if (ownAlt == null || ac.alt == null) continue;
+			const rel = Math.round((Number(ac.alt) - ownAlt) / 100);
+			const label = (rel > 0 ? "+" : rel < 0 ? "-" : "") + String(Math.abs(rel));
+			const above = rel >= 0;
+			const tt = this._svg("text", {
+				x: tp.x + 8, y: above ? tp.y - 8 : tp.y + 16,
+				fill: "#ffffff", class: "nd-wpt-label"
+			});
+			tt.textContent = label;
+			g.appendChild(tt);
+			const tvs = Number(ac.vs);
+			if (tvs >= 500 || tvs <= -500) {
+				const up = tvs >= 500;
+				const ay = above ? tp.y - 14 : tp.y + 10;
+				const tip = up ? ay - 7 : ay + 7;
+				g.appendChild(this._svg("polygon", {
+					points: (tp.x + 22) + "," + tip + " " + (tp.x + 18) + "," + ay + " " + (tp.x + 26) + "," + ay,
+					fill: "#ffffff"
+				}));
 			}
 		}
 

@@ -2268,10 +2268,10 @@ class LauncherApi:
             return False
 
     def get_app_info(self):
-        version = "0.2.26"
+        version = "0.2.27"
         try:
             from updater import load_cfg, _publish_installed_version
-            version = str(load_cfg().get("currentVersion") or "0.2.26")
+            version = str(load_cfg().get("currentVersion") or "0.2.27")
             _publish_installed_version(version)
         except Exception:
             pass
@@ -2365,7 +2365,7 @@ class LauncherApi:
             exe = Path(os.environ.get("LOCALAPPDATA") or "") / "MyOwnA320" / "Fenix Display.exe"
             if not exe.is_file():
                 exe = Path(sys.executable)
-            staged = stage_install(str(info["assetUrl"]), str(exe))
+            staged = stage_install(str(info["assetUrl"]), str(exe), info.get("latest"))
             if not staged.get("ok"):
                 return self._public_update(staged)
             flags = 0x08000000 | 0x00000008 | 0x00000200

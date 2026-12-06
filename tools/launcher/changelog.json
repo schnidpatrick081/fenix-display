@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "0.2.27",
+      "date": "2026-12-06",
+      "items": {
+        "de": [
+          "Update installiert wieder die Dateien. Vorher wurden keine kopiert und die App startete die alte Version.",
+          "Nach einem Fehler liegt ein Log unter %LOCALAPPDATA%\\MyOwnA320\\update.log."
+        ],
+        "en": [
+          "The update installs the files again. Before it copied none and the app reopened the old version.",
+          "After an error there is a log at %LOCALAPPDATA%\\MyOwnA320\\update.log."
+        ]
+      }
+    },
+    {
       "version": "0.2.26",
       "date": "2026-12-06",
       "items": {

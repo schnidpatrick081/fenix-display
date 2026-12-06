@@ -250,7 +250,7 @@ def _wait_other_program() -> None:
         time.sleep(0.25)
 
 
-def stage_install(asset_url: str, exe: str) -> dict:
+def stage_install(asset_url: str, exe: str, version: str | None = None) -> dict:
     """Download the GitHub zip and leave a script that copies it after this program exits.
 
     Starting the program to install opens a second window. That window goes black and the program dies.
@@ -268,15 +268,31 @@ def stage_install(asset_url: str, exe: str) -> dict:
         shutil.rmtree(tmp, ignore_errors=True)
         return {"ok": False, "error": "Update nicht erreichbar."}
 
+    if version:
+        try:
+            with zipfile.ZipFile(zpath, "r") as zf:
+                stamps = [n for n in zf.namelist() if n.replace("\\", "/").endswith("tools/launcher/build_stamp.txt")]
+                if stamps:
+                    stamp = zf.read(stamps[0]).decode("utf-8", "ignore").strip()
+                    if stamp != str(version):
+                        shutil.rmtree(tmp, ignore_errors=True)
+                        return {"ok": False, "error": "Installation fehlgeschlagen."}
+        except Exception:
+            pass
+
     def q(value: str) -> str:
         return "'" + str(value).replace("'", "''") + "'"
 
+    expected = q(version) if version else "''"
     script = tmp / "install.ps1"
     script.write_text(
         "\n".join([
             "$ErrorActionPreference = 'Stop'",
+            "$log = Join-Path $env:LOCALAPPDATA 'MyOwnA320\\update.log'",
+            "function Log($m) { try { \"$(Get-Date -Format 's') $m\" | Add-Content -LiteralPath $log } catch {} }",
             f"$zip = {q(zpath)}",
             f"$exe = {q(exe)}",
+            f"$expected = {expected}",
             "$deadline = (Get-Date).AddMinutes(2)",
             "do {",
             "  $alive = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq 'Fenix Display' })",
@@ -288,22 +304,37 @@ def stage_install(asset_url: str, exe: str) -> dict:
             "$dest = Join-Path $env:LOCALAPPDATA 'MyOwnA320\\package'",
             "New-Item -ItemType Directory -Force -Path $dest | Out-Null",
             "$out = Join-Path $env:TEMP ('a320-update-out-' + [guid]::NewGuid().ToString('N'))",
-            "Expand-Archive -LiteralPath $zip -DestinationPath $out -Force",
+            "try {",
+            "  Expand-Archive -LiteralPath $zip -DestinationPath $out -Force",
             "$src = $out",
             "if (-not (Test-Path -LiteralPath (Join-Path $out 'tools'))) {",
             "  $dir = Get-ChildItem -LiteralPath $out -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'tools') } | Select-Object -First 1",
             "  if ($dir) { $src = $dir.FullName }",
             "}",
-            "Copy-Item -LiteralPath (Join-Path $src '*') -Destination $dest -Recurse -Force",
-            "$stampPath = Join-Path $dest 'tools\\launcher\\build_stamp.txt'",
-            "$cfgPath = Join-Path $dest 'tools\\launcher\\updater.json'",
-            "if ((Test-Path -LiteralPath $stampPath) -and (Test-Path -LiteralPath $cfgPath)) {",
+            "  Copy-Item -Path (Join-Path $src '*') -Destination $dest -Recurse -Force",
+            "  $stampPath = Join-Path $dest 'tools\\launcher\\build_stamp.txt'",
+            "  $cfgPath = Join-Path $dest 'tools\\launcher\\updater.json'",
+            "  if (-not (Test-Path -LiteralPath $stampPath)) { throw 'build_stamp.txt fehlt.' }",
             "  $stamp = (Get-Content -LiteralPath $stampPath -Raw).Trim()",
-            "  $cfg = Get-Content -LiteralPath $cfgPath -Raw | ConvertFrom-Json",
-            "  $cfg.currentVersion = $stamp",
-            "  [System.IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Depth 6))",
+            "  if ($expected -ne '' -and $stamp -ne $expected) { throw 'Version ' + $stamp + ' erwartet, ' + $expected + ' geliefert.' }",
+            "  if (Test-Path -LiteralPath $cfgPath) {",
+            "    $cfg = Get-Content -LiteralPath $cfgPath -Raw | ConvertFrom-Json",
+            "    $cfg.currentVersion = $stamp",
+            "    [System.IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Depth 6))",
+            "  }",
+            "  $files = @(Get-ChildItem -LiteralPath $dest -Recurse -File).Count",
+            "  if ($files -lt 10) { throw 'Nur ' + $files + ' Dateien kopiert.' }",
+            "  Log ('OK ' + $files + ' Dateien, Version ' + $stamp)",
+            "} catch {",
+            "  $msg = $_.Exception.Message",
+            "  Log ('FEHLER: ' + $msg)",
+            "  try {",
+            "    Add-Type -AssemblyName System.Windows.Forms",
+            "    $text = 'Update fehlgeschlagen: ' + $msg + [Environment]::NewLine + [Environment]::NewLine + 'Die alte Version startet.'",
+            "    [System.Windows.Forms.MessageBox]::Show($text, 'A320 Display Update') | Out-Null",
+            "  } catch {}",
             "}",
-            "Start-Process -FilePath $exe",
+            "try { Start-Process -FilePath $exe } catch { Log ('Start fehlgeschlagen: ' + $_.Exception.Message) }",
             "",
         ]),
         encoding="utf-8-sig",

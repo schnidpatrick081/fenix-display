@@ -250,6 +250,8 @@ myowna320-ecam-upper-element,myowna320-ecam-lower-element{
 .du-scale-wrap{transform-origin:center center;width:100%;height:100%}
 #terr-canvas,#wxr-canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;background:transparent}
 </style>
+<link rel="stylesheet" href="/du_mip.css"/>
+<script src="/du_mip.js"></script>
 </head><body class="du-solo">
 <div id="host"><div class="du-scale-wrap" id="wrap"><div id="host-du"></div></div></div>
 <script type="text/html" id="MyOwnA320ECAMLower">
@@ -1482,6 +1484,7 @@ function mount(tag, hostId, tplId){
 			if (d.fuelPumpR2 != null) s.fuel.pumpR2 = Number(d.fuelPumpR2);
 			if (d.fuelXferL != null) s.fuel.xferL = Number(d.fuelXferL);
 			if (d.fuelXferR != null) s.fuel.xferR = Number(d.fuelXferR);
+			if (d.fuelFobInd != null) s.fuel.fobInd = Number(d.fuelFobInd);
 			if (!s.memo) s.memo = {};
 			if (d.oxyPsi != null) s.memo.oxyPsi = Number(d.oxyPsi);
 			if (d.doors && typeof d.doors === "object") s.memo.doors = d.doors;
@@ -1622,32 +1625,49 @@ function mount(tag, hostId, tplId){
 			if (d.extOnLamp != null) s.livePower.extOn = !!d.extOnLamp;
 			else if (d.extPwrPb != null) s.livePower.extOn = !!d.extPwrPb;
 			const token = Number(d.selfTestToken);
+			const powerKnown = d.extOnLamp != null || d.extPwrPb != null;
+			const poweredNow = !!(blueOn || engAc || (d.acLive === true && d.coldDark !== true));
+			let lampRise = false;
+			if (powerKnown && this._extSeen !== true) {
+				this._extSeen = true;
+				this._extLamp = !!(blueOn || poweredNow);
+				this._darkAt = 0;
+				if (this._extLamp) this._selfTestDone = true;
+			} else if (poweredNow) {
+				const held = !!(this._darkAt && (Date.now() - this._darkAt) >= 2000);
+				lampRise = this._extSeen === true && this._extLamp === false && held && blueOn;
+				this._extLamp = true;
+				this._darkAt = 0;
+			} else if (this._extSeen === true) {
+				if (!this._darkAt) this._darkAt = Date.now();
+			}
+			if (Number.isFinite(token)) {
+				if (this._selfTestToken == null) this._selfTestToken = token;
+				else if (token > this._selfTestToken) this._selfTestToken = token;
+			}
 			if (d.tatValid === false) { f.satC = null; f.tatC = null; }
 			else {
 				if (d.satC != null && Number.isFinite(Number(d.satC))) f.satC = Number(d.satC);
 				if (d.tatC != null && Number.isFinite(Number(d.tatC))) f.tatC = Number(d.tatC);
 			}
+			if (d.zuluSec != null && Number.isFinite(Number(d.zuluSec))) f.zuluSec = Number(d.zuluSec);
 			if (d.doors && typeof d.doors === "object") s.memo.doors = d.doors;
-			if (blueOn || engAc || ready) {
+			if (blueOn || engAc || (d.acLive === true && d.coldDark !== true)) {
 				s.livePower.coldDark = false;
 				s.livePower.fenixDuOn = true;
 				s.elec.acBus1 = true;
 				s.elec.acEss = true;
 				if (blueOn) s.elec.extPwr = true;
 				this._blueOn = blueOn;
-				if (blueOn && Number.isFinite(token)) {
-					if (this._selfTestToken == null) this._selfTestToken = token;
-					else if (token > this._selfTestToken) {
-						this._selfTestToken = token;
-						this._selfTestDone = false;
-						if (!engAc) {
-							this._extSelfTest = true;
-							this._startSelfTest();
-						}
-					}
+				if (lampRise && !engAc && !s.dmc.selfTest) {
+					this._selfTestDone = false;
+					this._extSelfTest = true;
+					this._startSelfTest();
 				}
-			} else {
+			} else if (this._darkAt && (Date.now() - this._darkAt) >= 2000) {
 				this._blueOn = false;
+				this._extLamp = false;
+				this._selfTestRise = false;
 				s.livePower.coldDark = true;
 				s.livePower.fenixDuOn = false;
 				s.elec.acBus1 = false;
@@ -1656,7 +1676,6 @@ function mount(tag, hostId, tplId){
 				s.dmc.selfTest = false;
 				s.dmc.selfTestLeftMs = 0;
 				s.dmc.ready = false;
-				this._selfTestDone = false;
 				this._allowLiveSelfTest = false;
 			}
 			/* no _emit — DU Update() reads snapshot() each rAF */
@@ -1870,8 +1889,13 @@ function mount(tag, hostId, tplId){
 			if (d.fuelPumpR2 != null) s.fuel.pumpR2 = d.fuelPumpR2;
 			if (d.fuelXferL != null) s.fuel.xferL = d.fuelXferL;
 			if (d.fuelXferR != null) s.fuel.xferR = d.fuelXferR;
+			if (d.fuelFobInd != null) s.fuel.fobInd = d.fuelFobInd;
+			if (d.zuluSec != null && Number.isFinite(Number(d.zuluSec))) f.zuluSec = Number(d.zuluSec);
 			if (d.tatValid === false) { f.satC = null; f.tatC = null; }
-			else if (d.satC != null && Number.isFinite(Number(d.satC))) f.satC = Number(d.satC);
+			else {
+				if (d.satC != null && Number.isFinite(Number(d.satC))) f.satC = Number(d.satC);
+				if (d.tatC != null && Number.isFinite(Number(d.tatC))) f.tatC = Number(d.tatC);
+			}
 			s.elec.gen1 = d.gen1 != null ? !!d.gen1 : eng.n1_1 > 15;
 			s.elec.gen2 = d.gen2 != null ? !!d.gen2 : eng.n1_2 > 15;
 			if (d.eng1Master != null) eng.master1 = !!d.eng1Master;
@@ -1979,6 +2003,9 @@ function mount(tag, hostId, tplId){
 			// Track DU / EXT edges for Fenix-accurate DMC self-test
 			const wasLive = !!this._prevAcLive;
 			this._prevAcLive = acLive;
+			const powerKnownFrame = d.extOnLamp != null || d.extPwrPb != null;
+			const firstPower = powerKnownFrame && this._openedLive !== true;
+			if (powerKnownFrame) this._openedLive = true;
 			const extPb = d.extPwrPb != null ? !!d.extPwrPb
 				: (d.extOnLamp != null ? !!d.extOnLamp : !!d.extPwr);
 			const prevExtPb = this._prevExtPwrPb;
@@ -2001,7 +2028,7 @@ function mount(tag, hostId, tplId){
 			const engAcHold = !!(apuNow || g1Now || g2Now);
 			const readyNow = !!(d.panelIrsReady);
 			if (d.panelIrsReady != null) s.livePower.panelIrsReady = readyNow;
-			const duPower = !!(extPb || extNow || engAcHold || readyNow);
+			const duPower = !!(extPb || extNow || engAcHold || (d.acLive === true && d.coldDark !== true));
 			const keepUp = duPower;
 			s.livePower.coldDark = !keepUp;
 			s.livePower.fenixDuOn = keepUp;
@@ -2036,13 +2063,15 @@ function mount(tag, hostId, tplId){
 				this._setFma({ thr: "", thrMsg: "", vert: "", vertArm: "", lat: "", latArm: "", appr: "", appr2: "", ap: "", fd: "", athr: "" });
 				s.fmgc.phase = "COLD";
 				this._allowLiveSelfTest = false;
-				this._duWasOff = true;
+				if (this._powerSample) this._duWasOff = true;
 			} else {
 				if (this._liveLock) {
-					if (this._duSeen == null) {
-						/* first sample already powered (page refresh) — no extra POST */
+					if (powerKnownFrame && this._duSeen == null) {
+						/* First real sample after open. EXT already on is remembered, not a new test. */
 						this._duSeen = true;
+						this._powerSample = true;
 						this._duWasOff = false;
+						if (duOn || extPb) this._selfTestDone = true;
 						if (!s.dmc.selfTest) s.dmc.ready = true;
 					} else if (this._duWasOff) {
 						/* Real power-up only. Pushback, aligned IRS, or a finished test stays on the flight displays. */
@@ -2059,8 +2088,12 @@ function mount(tag, hostId, tplId){
 						s.dmc.ready = true;
 					}
 					if (acLive || duOn) this._liveSeenPowered = true;
-				} else if (!wasLive && acLive) {
-					this._startSelfTest();
+				} else if (!wasLive && acLive && !firstPower) {
+					if (extRising && this._darkAt && (Date.now() - this._darkAt) >= 2000 && !engAcHold && !s.dmc.selfTest) {
+						this._selfTestDone = false;
+						this._extSelfTest = true;
+						this._startSelfTest();
+					}
 				} else if (s.dmc.selfTest) {
 					// countdown in tick()
 				} else {
@@ -4364,6 +4397,46 @@ function mount(tag, hostId, tplId){
 		row(560, 260, "LDG ELEV", "AUTO", "");
 	}
 
+	_drawVENT(g) {
+		this._title(g, "VENT");
+		const st = this._coreSnap();
+		const oh = (st && st.oh) ? st.oh : {};
+		const blower = oh.blower !== false;
+		const extract = oh.extract !== false;
+		const fans = oh.cabFans !== false;
+		const G = "#00ff00";
+		const A = "#ffb000";
+		const fan = (x, y, on, lab) => {
+			const col = on ? G : A;
+			g.appendChild(this._svg("circle", {
+				cx: x, cy: y, r: 54, fill: "none", stroke: col, "stroke-width": "3"
+			}));
+			g.appendChild(this._svg("circle", {
+				cx: x, cy: y, r: 10, fill: col, stroke: col
+			}));
+			for (let i = 0; i < 4; i++) {
+				const a = (i * 90 + (on ? 20 : 0)) * Math.PI / 180;
+				const x2 = x + Math.cos(a) * 42;
+				const y2 = y + Math.sin(a) * 42;
+				this._line(g, x, y, x2, y2, col, 3);
+			}
+			this._txt(g, x, y + 88, lab, on ? "sd-val-sm" : "sd-amber", "middle");
+			this._txt(g, x, y + 118, on ? "ON" : "OFF", on ? "sd-val-sm" : "sd-amber", "middle");
+		};
+		fan(220, 280, blower, "BLOWER");
+		fan(512, 280, extract, "EXTRACT");
+		fan(804, 280, fans, "CAB FANS");
+		this._line(g, 220, 420, 804, 420, G, 3);
+		this._txt(g, 512, 470, "AVNCS VENT", "sd-label", "middle");
+		this._box(g, 312, 520, 400, 70, G, [{ t: "SKIN EXCHANGE" }, { t: blower && extract ? "OPEN" : "CLOSED" }]);
+	}
+
+	_drawUnknown(g, name) {
+		this._title(g, name || "SD");
+		this._txt(g, 512, 360, "PAGE NOT AVAIL", "sd-amber", "middle");
+		this._txt(g, 512, 420, String(name || ""), "sd-label", "middle");
+	}
+
 	_drawPage() {
 		const box = this._fitEngineFrame();
 		const g = this._els.page;
@@ -4377,19 +4450,20 @@ function mount(tag, hostId, tplId){
 			case "FUEL": this._drawFUEL(g); break;
 			case "APU": this._drawAPU(g); break;
 			case "COND": this._drawCOND(g); break;
+			case "VENT": this._drawVENT(g); break;
 			case "DOOR": this._drawDOOR(g); break;
 			case "WHEEL": this._drawWHEEL(g); break;
 			case "FCTL": case "F/CTL": this._drawFCTL(g); break;
 			case "STS": this._drawSTS(g); break;
 			case "CRUISE": this._drawCRUISE(g); break;
-			default: this._drawELEC(g); break;
+			default: this._drawUnknown(g, this._page); break;
 		}
 		/* additive Fenix layout layer — never replaces base draw */
 		this._drawFenixOverlay(g, this._page);
 		/* warnings belong on Upper ECAM only — Lower strip disabled (kept as no-op) */
 		/* this._drawSdMessages(g); */
 		const _sdPg = String(this._page || "").toUpperCase();
-		const selfFit = /^(ENG|BLEED|PRESS|ELEC|HYD|FUEL|APU|COND|DOOR|WHEEL|FCTL|F\/CTL)$/.test(_sdPg);
+		const selfFit = /^(ENG|BLEED|PRESS|ELEC|HYD|FUEL|APU|COND|VENT|DOOR|WHEEL|FCTL|F\/CTL)$/.test(_sdPg);
 		if (selfFit) {
 			g.removeAttribute("transform");
 		} else {
@@ -4467,6 +4541,7 @@ function mount(tag, hostId, tplId){
 			case "FUEL": this._fenixFUEL(layer); break;
 			case "APU": this._fenixAPU(layer); break;
 			case "COND": this._fenixCOND(layer); break;
+			case "VENT": this._fenixVENT(layer); break;
 			case "WHEEL": this._fenixWHEEL(layer); break;
 			case "FCTL": case "F/CTL": this._fenixFCTL(layer); break;
 			case "STS": this._fenixSTS(layer); break;
@@ -5383,13 +5458,18 @@ function mount(tag, hostId, tplId){
 		const wing = (d) => page.appendChild(this._svg("path", {
 			d: d, fill: "none", stroke: GY, "stroke-width": "4", "stroke-linejoin": "round", "stroke-linecap": "round", class: "sd-fenix-layer"
 		}));
-		const pump = (x, y, on) => {
-			const col = on == null ? "#ffffff" : G;
+		const pump = (x, y, state) => {
+			const lo = state === 1;
+			const run = state === 2;
+			const col = state == null ? "#ffffff" : (lo ? "#ffb000" : G);
 			page.appendChild(this._svg("rect", {
 				x: x, y: y, width: 30, height: 30, fill: "none", stroke: col, "stroke-width": "2", class: "sd-fenix-layer"
 			}));
-			if (on === 1) this._fxLine(page, x + 15, y, x + 15, y + 30, col, 2);
-			else if (on === 0) this._fxLine(page, x + 5, y + 15, x + 25, y + 15, col, 2);
+			if (lo) {
+				const t = txt(x + 15, y + 22, "LO", 16, "sd-fenix-amber", "middle");
+				t.setAttribute("dominant-baseline", "middle");
+			} else if (run) this._fxLine(page, x + 15, y, x + 15, y + 30, col, 2);
+			else if (state === 0) this._fxLine(page, x + 5, y + 15, x + 25, y + 15, col, 2);
 		};
 		const disc = (x, y, vertical, col) => {
 			this._circ(page, x, y, 15, col, "#000");
@@ -5480,7 +5560,8 @@ function mount(tag, hostId, tplId){
 		txt(201, 455, flow == null ? "XX" : String(flow), 16, flow == null ? "sd-fenix-amber" : "sd-fenix-val", "end");
 		txt(215, 455, "KG/MIN", 16, "sd-fenix-cyan");
 		const tanks = [num(fuel.lo), num(fuel.li), num(fuel.ctr), num(fuel.ri), num(fuel.ro)];
-		const fob = tanks.every((v) => v != null) ? tanks.reduce((a, b) => a + b, 0) : null;
+		const fobInd = num(fuel.fobInd);
+		const fob = fobInd != null ? fobInd : (tanks.every((v) => v != null) ? tanks.reduce((a, b) => a + b, 0) : null);
 		wing("M 5,499 v -30 h 250 v 30 z");
 		txt(18, 491, "FOB", 22, "sd-fenix-label");
 		txt(83, 490, ":", 22, "sd-fenix-label");
@@ -6072,6 +6153,49 @@ function mount(tag, hostId, tplId){
 		if (c === "magenta") return "sd-fenix-mag";
 		return "sd-fenix-amber";
 	}
+	_fenixVENT(g) {
+		const box = this._fitEngineFrame();
+		g.appendChild(this._svg("rect", {
+			x: 0, y: 0, width: 1024, height: box.h, fill: "#000000", class: "sd-fenix-layer"
+		}));
+		const st = this._coreSnap();
+		const oh = (st && st.oh) ? st.oh : {};
+		const blower = oh.blower !== false;
+		const extract = oh.extract !== false;
+		const fans = oh.cabFans !== false;
+		const G = "#00ff00";
+		const A = "#ffb000";
+		this._fxTxt(g, 40, 48, "VENT", "sd-fenix-title");
+		this._fxLine(g, 40, 60, 130, 60, "#ffffff", 2.5);
+		const fan = (x, y, on, lab) => {
+			const col = on ? G : A;
+			g.appendChild(this._svg("circle", {
+				cx: x, cy: y, r: 48, fill: "none", stroke: col, "stroke-width": "3", class: "sd-fenix-layer"
+			}));
+			g.appendChild(this._svg("circle", {
+				cx: x, cy: y, r: 8, fill: col, stroke: col, class: "sd-fenix-layer"
+			}));
+			for (let i = 0; i < 4; i++) {
+				const a = (i * 90 + 15) * Math.PI / 180;
+				this._fxLine(g, x, y, x + Math.cos(a) * 38, y + Math.sin(a) * 38, col, 3);
+			}
+			this._fxTxt(g, x, y + 78, lab, on ? "sd-fenix-val" : "sd-fenix-amber", "middle");
+			this._fxTxt(g, x, y + 108, on ? "ON" : "OFF", on ? "sd-fenix-val" : "sd-fenix-amber", "middle");
+		};
+		fan(220, 220, blower, "BLOWER");
+		fan(512, 220, extract, "EXTRACT");
+		fan(804, 220, fans, "CAB FANS");
+		this._fxLine(g, 220, 360, 804, 360, G, 3);
+		this._fxTxt(g, 512, 410, "AVNCS VENT", "sd-fenix-label", "middle");
+		const skin = blower && extract;
+		g.appendChild(this._svg("rect", {
+			x: 332, y: 450, width: 360, height: 64, fill: "none",
+			stroke: skin ? G : A, "stroke-width": "3", class: "sd-fenix-layer"
+		}));
+		this._fxTxt(g, 512, 476, "SKIN EXCHANGE", "sd-fenix-label", "middle");
+		this._fxTxt(g, 512, 502, skin ? "OPEN" : "CLOSED", skin ? "sd-fenix-val" : "sd-fenix-amber", "middle");
+	}
+
 	_fenixSTS(g) {
 		const st = this._coreSnap() || {};
 		const memo = st.memo || {};
@@ -6163,18 +6287,25 @@ function mount(tag, hostId, tplId){
 		const f = st && st.flight ? st.flight : null;
 		const satLive = (f && f.satC != null && Number.isFinite(Number(f.satC))) ? Number(f.satC) : null;
 		const tatLive = (f && f.tatC != null && Number.isFinite(Number(f.tatC))) ? Number(f.tatC) : null;
-		let gw = null;
-		if (st && st.fuel && st.fuel.gwKg > 0) gw = Number(st.fuel.gwKg);
-		else if (st && st.fac && st.fac.gwKg > 0) gw = Number(st.fac.gwKg);
-		else gw = this._sv("L:CUSTOM_AC_GW", 62000);
-		const now = new Date();
-		const hh = String(now.getUTCHours()).padStart(2, "0");
-		const mm = String(now.getUTCMinutes()).padStart(2, "0");
 		const fmtT = (v) => (v == null ? "XX" : ((v >= 0 ? "+" : "") + String(Math.round(v))));
 		if (this._els.tat) this._els.tat.textContent = fmtT(tatLive);
 		if (this._els.sat) this._els.sat.textContent = fmtT(satLive);
-		if (this._els.utc) this._els.utc.textContent = hh + " H " + mm;
-		if (this._els.gw) this._els.gw.textContent = String(Math.round(gw));
+		if (this._els.utc) {
+			const z = (f && Number.isFinite(Number(f.zuluSec))) ? Number(f.zuluSec) : null;
+			if (z == null) this._els.utc.textContent = "-- H --";
+			else {
+				const sec = ((Math.floor(z) % 86400) + 86400) % 86400;
+				const hh = Math.floor(sec / 3600);
+				const mm = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+				this._els.utc.textContent = hh + " H " + mm;
+			}
+		}
+		if (this._els.gw) {
+			const ind = (st && st.fuel && st.fuel.gwInd != null && Number(st.fuel.gwInd) > 0)
+				? Math.round(Number(st.fuel.gwInd)) : null;
+			this._els.gw.textContent = ind == null ? "--" : String(ind);
+			this._els.gw.setAttribute("fill", ind == null ? "#ffb000" : "#00ff00");
+		}
 	}
 
 	Update() {
@@ -6191,7 +6322,7 @@ function mount(tag, hostId, tplId){
 			const extPb = !!(st && ((st.livePower && (st.livePower.extPwrPb || st.livePower.extOn)) || (st.elec && st.elec.extPwr)));
 			const engAc = !!(st && st.elec && (st.elec.gen1 || st.elec.gen2 || st.elec.apuGen));
 			const ready = !!(st && st.livePower && st.livePower.panelIrsReady);
-			const duPower = extPb || engAc || ready;
+			const duPower = extPb || engAc || !!(st && st.livePower && st.livePower.fenixDuOn && !st.livePower.coldDark);
 			this._els.blackout.style.display = duPower ? "none" : "flex";
 			if (this._els.blackout.innerHTML) this._els.blackout.innerHTML = "";
 		}
@@ -6226,7 +6357,8 @@ function mount(tag, hostId, tplId){
 		if (this._els.display) this._els.display.style.visibility = (!selfTest && ((st && st.liveConnected) || flightUp || acBus)) ? "visible" : "hidden";
 		if (this._els.display && st && st.flight && st.flight.ecamBrightL != null) {
 			const b = Number(st.flight.ecamBrightL);
-			if (Number.isFinite(b)) this._els.display.style.filter = "brightness(" + Math.max(0, Math.min(1, b)).toFixed(3) + ")";
+			if (Number.isFinite(b) && b > 0.02) this._els.display.style.filter = "brightness(" + Math.max(0, Math.min(1, b)).toFixed(3) + ")";
+			else this._els.display.style.filter = "";
 		}
 		if (!(st && st.liveConnected) && !flightUp && (!acBus || selfTest || coldDark)) return;
 

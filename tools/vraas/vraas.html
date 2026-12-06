@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>VRAAS</title>
+<link rel="stylesheet" href="/du_mip.css"/>
+<script src="/du_mip.js"></script>
+<style>
+  html,body{margin:0;height:100%;background:#000;color:#d8e0ea;font-family:Consolas,"Segoe UI",monospace;overflow:hidden}
+  #host{height:100%;width:100%;box-sizing:border-box;padding:16px 18px;display:flex;flex-direction:column;gap:12px;background:#05070c}
+  .label{font-size:11px;letter-spacing:.12em;color:#6f7b8c;text-transform:uppercase}
+  .phase{font-size:28px;font-weight:700;color:#9dffb0;letter-spacing:.04em}
+  .msg{font-size:14px;color:#c5d0de;min-height:1.4em}
+  .meta{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:#8a93a6}
+  .meta b{color:#e8eefc;font-weight:700}
+  .row{display:flex;gap:8px;align-items:center;margin-top:auto}
+  button{background:#1c2740;color:#e8eefc;border:1px solid #3a4a66;border-radius:6px;padding:10px 14px;font-weight:700;cursor:pointer}
+  button:hover{filter:brightness(1.1)}
+  button.primary{background:#1d3a24;border-color:#3d7a4a;color:#9dffb0}
+  .hint{font-size:11px;color:#5c6575}
+</style>
+</head>
+<body>
+<div id="host">
+  <div class="label">VRAAS · Runway Awareness &amp; Advisory</div>
+  <div class="phase" id="phase">STANDBY</div>
+  <div class="msg" id="message">No runway advisory</div>
+  <div class="meta">
+    <span>RWY <b id="rwy">—</b></span>
+    <span>REM <b id="rem">—</b></span>
+    <span>LAST <b id="last">—</b></span>
+  </div>
+  <div class="row">
+    <button type="button" class="primary" id="btnTest">Test callout</button>
+    <span class="hint" id="status">flight-data placeholder · SimConnect/FSUIPC ready</span>
+  </div>
+</div>
+<script>
+(function(){
+  const q = new URLSearchParams(location.search || "");
+  const origin = (q.get("server") || location.origin || "http://127.0.0.1:8765").replace(/\/$/, "");
+
+  function setText(id, v){ const el=document.getElementById(id); if(el) el.textContent = v; }
+
+  async function refresh(){
+    let d = null;
+    try{
+      if(window.pywebview && window.pywebview.api && window.pywebview.api.vraas_status){
+        d = await window.pywebview.api.vraas_status();
+      } else {
+        const r = await fetch(origin + "/api/vraas", {cache:"no-store"});
+        d = await r.json();
+      }
+    }catch(e){ d = null; }
+    if(!d){ setText("status","offline"); return; }
+    setText("phase", d.phase || "STANDBY");
+    setText("message", d.message || "");
+    setText("rwy", d.runway_id || "—");
+    setText("rem", (d.rem_dist_m != null) ? (Math.round(d.rem_dist_m) + " m") : "—");
+    setText("last", d.last_callout || "—");
+    setText("status", d.ok === false ? "engine offline" : "live");
+  }
+
+  document.getElementById("btnTest").onclick = async () => {
+    try{
+      if(window.pywebview && window.pywebview.api && window.pywebview.api.vraas_test_callout){
+        await window.pywebview.api.vraas_test_callout();
+      } else {
+        await fetch(origin + "/api/vraas/test", {method:"POST"});
+      }
+    }catch(e){}
+    refresh();
+  };
+
+  refresh();
+  setInterval(refresh, 500);
+})();
+</script>
+</body>
+</html>

@@ -14,24 +14,35 @@
   }
   function remap(msg) {
     var d = msg && msg.data;
-    if (!d || d.efisRMode == null && d.efisRFd == null && d.efisRBaroHpa == null) return;
+    if (!d || (d.efisRMode == null && d.efisRFd == null && d.efisRBaroHpa == null && d.efisRStd == null && d.efisRBaroMode == null)) return;
     if (d.efisRMode != null) d.ndMode = Number(d.efisRMode);
     if (d.efisRZoom != null) {
       var z = Number(d.efisRZoom);
       d.ndZoom = z;
       if (z >= 0 && z < 6) d.ndRange = RANGES[z];
     }
+    var captHpa = Number(d.qnh);
+    var captStd = Number(d.std) > 0.5;
+    if (captStd || !(captHpa >= 800 && captHpa <= 1100)) captHpa = 1013.25;
     if (d.efisRBaroMode != null) {
-      var inhg = Number(d.efisRBaroMode) === 1;
-      d.baroMode = inhg ? 0 : 1;
-      d.baroUnit = inhg ? "inHg" : "hPa";
+      var hpaMode = Number(d.efisRBaroMode) >= 0.5;
+      d.baroMode = hpaMode ? 1 : 0;
+      d.baroUnit = hpaMode ? "hPa" : "inHg";
     }
     var hpa = Number(d.efisRBaroHpa);
     if (hpa >= 745 && hpa <= 1100) d.qnh = hpa;
     var inh = Number(d.efisRBaroInhg);
     if (inh > 20) d.baroInHg = inh > 100 ? inh / 100 : inh;
     else if (hpa >= 745 && hpa <= 1100) d.baroInHg = hpa * 0.0295299830714;
-    if (d.efisRStd != null) d.std = Number(d.efisRStd) > 0.5;
+    var foStd = d.efisRStd != null && Number(d.efisRStd) > 0.5;
+    if (d.efisRStd != null) d.std = foStd;
+    var foHpa = foStd ? 1013.25 : Number(d.qnh);
+    if (!(foHpa >= 800 && foHpa <= 1100)) foHpa = captHpa;
+    if (d.alt != null && isFinite(captHpa) && isFinite(foHpa)) {
+      var shift = (Math.round(foHpa) - Math.round(captHpa)) * 27;
+      d.alt = Number(d.alt) + shift;
+      if (d.planeAlt != null) d.planeAlt = Number(d.planeAlt) + shift;
+    }
     if (d.efisRFd != null) d.fd = Number(d.efisRFd) > 0.5;
     if (d.efisRLs != null) d.ls = Number(d.efisRLs) > 0.5;
     if (d.efisRCstr != null) d.ndCstr = Number(d.efisRCstr) > 0.5;
@@ -222,15 +233,39 @@
 	font-family: var(--pfd-font);
 	letter-spacing: -0.12px;
 }
+.pfd-fma-athr-st {
+	font-size: 5px;
+	font-weight: bold;
+	fill: #00ffff;
+	font-family: var(--pfd-font);
+}
 .pfd-fma-small {
 	font-size: 5px;
 	fill: #ffffff;
 	font-family: var(--pfd-font);
 }
 .pfd-fma-man {
-	font-size: 6px;
+	font-size: 4.6px;
 	font-weight: bold;
 	fill: #ffffff;
+	font-family: var(--pfd-font);
+}
+.pfd-fma-thr {
+	font-size: 4.6px;
+	font-weight: bold;
+	fill: #00ff00;
+	font-family: var(--pfd-font);
+}
+.pfd-fma-vs {
+	font-size: 5.2px;
+	font-weight: bold;
+	fill: #00ff00;
+	font-family: var(--pfd-font);
+}
+.pfd-fma-amber {
+	font-size: 4.4px;
+	font-weight: bold;
+	fill: #e68000;
 	font-family: var(--pfd-font);
 }
 .pfd-bank-scale path {
@@ -479,6 +514,8 @@ myowna320-ecam-upper-element,myowna320-ecam-lower-element{
 .du-scale-wrap{transform-origin:center center;width:100%;height:100%}
 #terr-canvas,#wxr-canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;background:transparent}
 </style>
+<link rel="stylesheet" href="/du_mip.css"/>
+<script src="/du_mip.js"></script>
 </head><body class="du-solo">
 <div id="host"><div class="du-scale-wrap" id="wrap"><div id="host-du"></div></div></div>
 <script type="text/html" id="MyOwnA320PFD">
@@ -490,7 +527,7 @@ myowna320-ecam-upper-element,myowna320-ecam-lower-element{
 		</div>
 		<div id="pfd-display">
 			<!-- Native Fenix viewBox — 1:1 with A32NX/Fenix PFD geometry -->
-			<svg id="pfd-svg" class="pfd-svg" viewBox="0 0 158.75 158.75" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
+			<svg id="pfd-svg" class="pfd-svg" viewBox="0 0 158.75 158.75" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
 				<defs>
 					<!-- Fenix ADI window = stadium (straight sides + round caps), NOT a circle -->
 					<clipPath id="pfd-att-clip">
@@ -556,6 +593,8 @@ myowna320-ecam-upper-element,myowna320-ecam-lower-element{
 					<path id="pfd-fma-man-box" d="m25.114 1.8143v13.506h-16.952v-13.506z" fill="none" stroke="#ffffff" stroke-width="0.16" style="display:none"/>
 					<text id="pfd-fma-thr" x="16.78" y="7.128" text-anchor="middle" class="pfd-fma"></text>
 					<text id="pfd-fma-athr" x="16.87" y="14.35" text-anchor="middle" class="pfd-fma-armed"></text>
+					<text id="pfd-fma-lvr" x="16.8" y="20.6" text-anchor="middle" class="pfd-fma-amber" style="display:none"></text>
+					<text id="pfd-fma-chk" x="68" y="14.7" text-anchor="middle" class="pfd-fma-amber" style="display:none"></text>
 					<text id="pfd-fma-vert" x="48" y="7.2" text-anchor="middle" class="pfd-fma"></text>
 					<text id="pfd-fma-vert-arm" x="48" y="14.5" text-anchor="middle" class="pfd-fma-armed"></text>
 					<text id="pfd-fma-lat" x="82" y="7.2" text-anchor="middle" class="pfd-fma"></text>
@@ -568,8 +607,8 @@ myowna320-ecam-upper-element,myowna320-ecam-lower-element{
 					<text id="pfd-fma-ap" x="145" y="5.5" text-anchor="middle" class="pfd-fma-white"></text>
 					<!-- Fenix FD line: FontMedium + mode box m156.13 9.07 -->
 					<path id="pfd-fma-fd-box" d="m156.13 9.0715v6.0476h-20.81v-6.0476z" fill="none" stroke="#ffffff" stroke-width="0.16" style="display:none"/>
-					<text id="pfd-fma-fd" x="145.95" y="14.42" text-anchor="middle" class="pfd-fma-fd"></text>
-					<text id="pfd-fma-athr2" x="145" y="17.5" text-anchor="middle" class="pfd-fma-small"></text>
+					<text id="pfd-fma-fd" x="145.95" y="7.15" text-anchor="middle" class="pfd-fma-fd"></text>
+					<text id="pfd-fma-athr2" x="145" y="13.5" text-anchor="middle" class="pfd-fma-athr-st"></text>
 				</g>
 
 				<g id="pfd-att-fixed">
@@ -609,6 +648,7 @@ myowna320-ecam-upper-element,myowna320-ecam-lower-element{
 						<rect id="pfd-fd-h" x="50.9" y="80.07" width="36" height="0.9" fill="#00ff00" stroke="#040404" stroke-width="0.1"/>
 						<rect id="pfd-fd-v" x="68.45" y="63.5" width="0.9" height="34.6" fill="#00ff00" stroke="#040404" stroke-width="0.1"/>
 					</g>
+					<text id="pfd-rudder-msg" x="68.9" y="74.2" text-anchor="middle" fill="#e68000" font-size="3.7" font-weight="bold" font-family="Consolas,monospace" style="display:none">STOP RUDDER INPUT</text>
 
 					<!-- TRK FPA: Fenix FPV bird (circle + wings + fin) — additive -->
 					<svg id="pfd-bird" x="53.4" y="65.3" width="31" height="31" viewBox="0 0 31 31" style="display:none" overflow="visible">
@@ -729,6 +769,8 @@ myowna320-ecam-upper-element,myowna320-ecam-lower-element{
 					<!-- MDA / DH digital near lower alt band — additive -->
 					<text id="pfd-min-label" x="124.5" y="129.2" text-anchor="end" class="pfd-min-mda" style="display:none">MDA</text>
 					<text id="pfd-min-value" x="125.2" y="129.2" text-anchor="start" class="pfd-min-mda" style="display:none">250</text>
+					<rect id="pfd-fl-box" x="124.79" y="124.55" width="13.096" height="6.15" fill="none" stroke="#ffff00" stroke-width="0.16" style="display:none"/>
+					<text id="pfd-fl" x="131.3" y="129.35" text-anchor="middle" class="pfd-std" style="display:none">FL</text>
 					<rect id="pfd-std-box" x="124.79" y="131.74" width="13.096" height="7.0556" fill="none" stroke="#ffff00" stroke-width="0.16" style="display:none"/>
 					<text id="pfd-qnh" x="131.3" y="137.4" text-anchor="middle" class="pfd-qnh">QNH 1013</text>
 				</g>
@@ -796,10 +838,14 @@ myowna320-ecam-upper-element,myowna320-ecam-lower-element{
 					x="0" y="0" width="158.75" height="158.75" preserveAspectRatio="none" style="display:none"/>
 				</g><!-- /pfd-irs-ok -->
 
+				<g id="pfd-hdg-only-flag" style="display:none">
+					<rect x="58" y="146.2" width="42" height="9.2" fill="#000" stroke="#ff2020" stroke-width="0.45"/>
+					<text x="79" y="153.1" text-anchor="middle" fill="#ff2020" font-size="5.2" font-weight="700" font-family="Consolas,monospace">HDG</text>
+				</g>
 				<g id="pfd-flags" class="pfd-irs-state" data-irs-state="noir" style="display:none">
 					<!-- Crop the screenshot bezel; live PFD geometry stays put. -->
 					<image id="pfd-noir-photo" href="/Pages/VCockpit/Instruments/MyOwnA320/PFD/noir_ref.png"
-						x="-1.58" y="-1.58" width="161.91" height="161.91" preserveAspectRatio="none"/>
+						x="0" y="0" width="158.75" height="158.75" preserveAspectRatio="none"/>
 				</g>
 			</svg>
 		</div>
@@ -855,7 +901,7 @@ function mount(tag, hostId, tplId){
 	 * FAC characteristic speeds for PFD speed tape.
 	 * Live EIS values win when > 0; else table + GW scale.
 	 */
-	function computeFac(flaps, gwKg, live) {
+	function computeFac(flaps, gwKg, live, altFt) {
 		const idx = clamp(Math.round(Number(flaps) || 0), 0, 5);
 		const base = FAC_TABLE[idx];
 		const gw = Number(gwKg) || REF_GW_KG;
@@ -894,6 +940,13 @@ function mount(tag, hostId, tplId){
 		} else if (L.vstall > 0) {
 			out.valphamax = Number(L.vstall);
 			out.valphamaxLive = true;
+		}
+		/* High altitude raises IAS protection speeds. Fenix red then climbs up the tape. */
+		const alt = Number(altFt) || Number(L.alt) || 0;
+		if (!(L.vls > 0) && alt > 10000) {
+			let boost = (alt - 10000) / 1000 * 0.55;
+			if (alt > 30000) boost += (alt - 30000) / 1000 * 0.9;
+			out.vls = Math.round(out.vls + boost);
 		}
 		/* keep alpha strip relative if EIS overwrote VLS */
 		if (!(L.valphaprot > 0)) out.valphaprot = Math.max(0, out.vls - 8);
@@ -1585,7 +1638,7 @@ function mount(tag, hostId, tplId){
 				v2: (this.state.mcdu && this.state.mcdu.v2) || 0
 			}, liveSpeeds || {});
 			if (sys && sys.computeFac) {
-				const next = sys.computeFac(f.flaps, f.gwKg, live);
+				const next = sys.computeFac(f.flaps, f.gwKg, live, this.state.flight && this.state.flight.alt);
 				Object.assign(f, next);
 				return;
 			}
@@ -1661,10 +1714,11 @@ function mount(tag, hostId, tplId){
 			}
 			/* TLA is same-frame with the levers — do not wait for FADEC thrLim */
 			if (tla < -2) thrLim = "MREV";
-			else if (tla >= 90) thrLim = "TOGA";
-			else if (tla >= 75) thrLim = "FLX";
-			else if (tla >= 40) thrLim = "CL";
-			else if (tla <= 5 && (thrLim === "CL" || thrLim === "CLB" || thrLim === "MCT" || thrLim === "TOGA" || thrLim === "FLX")) thrLim = "IDLE";
+			else if (tla >= 85) thrLim = "TOGA";
+			else if (tla >= 55) thrLim = "FLX";
+			else if (tla >= 32) thrLim = "MCT";
+			else if (tla >= 15) thrLim = "CL";
+			else if (tla <= 8 && (thrLim === "CL" || thrLim === "CLB" || thrLim === "MCT" || thrLim === "TOGA" || thrLim === "FLX")) thrLim = "IDLE";
 			const flex = (s.mcdu && s.mcdu.flexTemp != null) ? Number(s.mcdu.flexTemp) : 50;
 			const latSel = s.fmgc.hdgTrkMode ? "TRK" : "HDG";
 			const vsSel = Number(s.fmgc.vsTarget) || 0;
@@ -1677,7 +1731,8 @@ function mount(tag, hostId, tplId){
 			else if (Math.abs(vsNow) < 150) s.fmgc._phaseHyst = "LVL";
 			const phase = s.fmgc._phaseHyst;
 			/* Parked, no ILS: Fenix leaves the approach columns empty. */
-			const ilsArmed = !!(s.fmgc.ls && (!onGnd || ias > 40));
+			const ilsSignal = !!((d && (d.hasLoc || d.hasGs)) || (s.nav && (s.nav.hasLoc || s.nav.hasGs || Number(s.nav.ilsFreq) > 108)));
+			const ilsArmed = !!(s.fmgc.ls && ilsSignal && (!onGnd || ias > 40));
 
 			/* Col1: Fenix thrLim — MAN TOGA/FLX/MCT two-line; THR CLB/IDLE with ATHR; blank at idle ground */
 			let thr = "";
@@ -1685,6 +1740,10 @@ function mount(tag, hostId, tplId){
 			/* Lever in the TOGA detent is MAN TOGA, even when A/THR would otherwise say THR CLB. */
 			if (thrLim === "TOGA") {
 				thr = "MAN TOGA";
+			} else if (thrLim === "FLX") {
+				thr = "MAN FLX +" + Math.round(flex);
+			} else if (thrLim === "MCT") {
+				thr = "MAN MCT";
 			} else if (athrOn) {
 				/* The lever SimVar follows A/THR thrust, so 30–50 is still the CL gate.
 				   THR IDLE only at a real idle lever, in descent, or with expedite. */
@@ -1713,7 +1772,17 @@ function mount(tag, hostId, tplId){
 				thr = "MAN FLX +" + Math.round(flex);
 			}
 			/* Never pair MAN + LVR */
-			if (thr.indexOf("MAN") === 0 || thr === "REV") thrMsg = "";
+			const aboveCl = thr === "MAN MCT" || thr.indexOf("MAN FLX") === 0;
+			if (aboveCl && !onGnd && (Number(s.flight.alt) || 0) > 1500 && athrOn) thrMsg = "LVR CLB";
+			const vlsF = Number(s.fac && s.fac.vls) || 0;
+			if (!s.fmgc._aFloor) s.fmgc._aFloor = false;
+			if (!onGnd && athrOn && ias > 60 && vlsF > 0 && ias <= vlsF + 2) s.fmgc._aFloor = true;
+			if (onGnd || !athrOn || (vlsF > 0 && ias > vlsF + 18)) s.fmgc._aFloor = false;
+			if (s.fmgc._aFloor) {
+				thr = "A FLOOR";
+				thrMsg = "";
+			}
+			else if (thr.indexOf("MAN") === 0 || thr === "REV") thrMsg = "";
 
 			/* Col2: ONE vertical mode (never ALT + ALT CST together) */
 			let vert = "";
@@ -1724,9 +1793,11 @@ function mount(tag, hostId, tplId){
 					vertArm = "CLB";
 				} else if (ilsArmed && (d.hasGs || (s.nav && s.nav.hasGs)) && Math.abs(Number(d.gsDev) || 0) < 40) {
 					vert = "G/S";
-				} else if (!onGnd && Math.abs(vsSel) > 80 && phase === "LVL") {
-					vert = s.fmgc.hdgTrkMode ? "FPA" : "V/S";
-					vertArm = "ALT";
+				} else if (!onGnd && (Number(s.fmgc.vsMode) === 2 || Math.abs(vsSel) >= 50)) {
+					const shown = Math.round(vsSel / 100) * 100;
+					vert = s.fmgc.hdgTrkMode
+						? ("FPA " + (shown >= 0 ? "+" : "") + (shown / 1000).toFixed(1))
+						: ("V/S " + (shown > 0 ? "+" : "") + shown);
 				} else if (!onGnd) {
 					const tgt = Number(s.fmgc.altTarget) || 0;
 					const dAlt = tgt - (Number(s.flight.alt) || 0);
@@ -1755,8 +1826,10 @@ function mount(tag, hostId, tplId){
 			let latArm = "";
 			if (apOn || s.fmgc.fd) {
 				const locCap = (d.hasLoc || (s.nav && s.nav.hasLoc)) && Math.abs(Number(d.locDev) || 999) < 40;
+				const hasPlan = Array.isArray(s.fp && s.fp.legs) && s.fp.legs.length > 0;
 				if (ilsArmed && locCap) lat = "LOC";
-				else if (!onGnd && s.fmgc.hdgManaged) lat = "NAV";
+				else if (!onGnd && s.fmgc.hdgManaged && hasPlan) lat = "NAV";
+				else if (!onGnd && (s.fmgc.hdgDashed || s.fmgc.hdgManaged)) lat = "RWY TRK";
 				else if (!s.fmgc.hdgDashed) lat = latSel;
 				if (ilsArmed && !locCap) latArm = "LOC";
 			} else if (onGnd && ias > 20 && (thrLim === "TOGA" || thrLim === "FLX") && s.fmgc.fd) {
@@ -1782,7 +1855,9 @@ function mount(tag, hostId, tplId){
 
 			/* Debounce FMA text: only push if changed (stops highlight flicker) */
 			const prev = s.fmgc.fma || {};
-			const next = { thr, thrMsg, vert, vertArm, lat, latArm, appr, appr2, ap, fd, athr };
+			const spdChk = (athrOn && (vert.indexOf("V/S") === 0 || vert.indexOf("FPA") === 0))
+				? "CHECK SPEED MODE" : "";
+			const next = { thr, thrMsg, vert, vertArm, lat, latArm, appr, appr2, ap, fd, athr, spdChk };
 			let changed = false;
 			for (const k in next) {
 				if (String(prev[k] || "") !== String(next[k] || "")) { changed = true; break; }
@@ -1823,6 +1898,10 @@ function mount(tag, hostId, tplId){
 			const snap = (key, val) => { f[key + "T"] = val; f[key] = val; };
 			if (d.pitch != null) snap("pitch", d.pitch);
 			if (d.bank != null) snap("bank", d.bank);
+			if (d.fdPitch != null) f.fdPitch = Number(d.fdPitch);
+			if (d.fdBank != null) f.fdBank = Number(d.fdBank);
+			if (d.rud != null) f.rud = Number(d.rud);
+			if (d.rudderPedal != null) f.rudderPedal = Number(d.rudderPedal);
 			if (d.hdg != null) snap("hdg", d.hdg);
 			if (d.ias != null) snap("ias", d.ias);
 			if (d.alt != null) snap("alt", d.alt);
@@ -1851,6 +1930,7 @@ function mount(tag, hostId, tplId){
 			if (d.spdManaged != null) s.fmgc.spdManaged = !!d.spdManaged;
 			if (d.fcuAlt != null && d.fcuAlt > 0) s.fmgc.altTarget = d.fcuAlt;
 			if (d.fcuVs != null) s.fmgc.vsTarget = d.fcuVs;
+			if (d.vsMode != null) s.fmgc.vsMode = Number(d.vsMode);
 			if (d.altManaged != null) s.fmgc.altManaged = !!d.altManaged;
 			if (d.hdgManaged != null) s.fmgc.hdgManaged = !!d.hdgManaged;
 			if (d.hdgDashed != null) s.fmgc.hdgDashed = !!d.hdgDashed;
@@ -2014,8 +2094,8 @@ function mount(tag, hostId, tplId){
 				const aligning = !!(d.ir1Aligning || d.ir2Aligning || d.ir3Aligning);
 				s.adirs.aligning = aligning;
 				s.adirs.aligned = !!(d.adirsAligned || d.ir1Aligned || d.ir2Aligned || d.ir3Aligned) && !aligning;
-				if (d.attValid != null) s.adirs.attValid = !!d.attValid && s.adirs.aligned && !aligning;
-				if (d.hdgValid != null) s.adirs.hdgValid = !!d.hdgValid && s.adirs.aligned && !aligning;
+				if (d.attValid != null) s.adirs.attValid = !!d.attValid;
+				if (d.hdgValid != null) s.adirs.hdgValid = !!d.hdgValid && !aligning;
 			}
 			if (d.ecamPage) {
 				const pg = String(d.ecamPage).toUpperCase().replace("F/CTL", "FCTL").replace("DOOR/OXY", "DOOR");
@@ -2100,6 +2180,7 @@ function mount(tag, hostId, tplId){
 			if (d.terrOnNd != null) s.wxr.terrOnNd = !!d.terrOnNd;
 			if (d.pfdBright != null) f.pfdBright = Number(d.pfdBright);
 			if (d.ndBright != null) f.ndBright = Number(d.ndBright);
+			if (d.pfdBrightFo != null) f.pfdBrightFo = Number(d.pfdBrightFo);
 			if (d.ecamBrightU != null) f.ecamBrightU = Number(d.ecamBrightU);
 			if (d.ecamBrightL != null) f.ecamBrightL = Number(d.ecamBrightL);
 			if (d.tla1 != null) s.memo.tla1 = Number(d.tla1);
@@ -2135,26 +2216,42 @@ function mount(tag, hostId, tplId){
 			if (d.extOnLamp != null) s.livePower.extOn = !!d.extOnLamp;
 			else if (d.extPwrPb != null) s.livePower.extOn = !!d.extPwrPb;
 			const token = Number(d.selfTestToken);
-			if (blueOn || engAc || ready) {
+			const powerKnown = d.extOnLamp != null || d.extPwrPb != null;
+			const poweredNow = !!(blueOn || engAc || (d.acLive === true && d.coldDark !== true));
+			let lampRise = false;
+			if (powerKnown && this._extSeen !== true) {
+				this._extSeen = true;
+				this._extLamp = !!(blueOn || poweredNow);
+				this._darkAt = 0;
+				if (this._extLamp) this._selfTestDone = true;
+			} else if (poweredNow) {
+				const held = !!(this._darkAt && (Date.now() - this._darkAt) >= 2000);
+				lampRise = this._extSeen === true && this._extLamp === false && held && blueOn;
+				this._extLamp = true;
+				this._darkAt = 0;
+			} else if (this._extSeen === true) {
+				if (!this._darkAt) this._darkAt = Date.now();
+			}
+			if (Number.isFinite(token)) {
+				if (this._selfTestToken == null) this._selfTestToken = token;
+				else if (token > this._selfTestToken) this._selfTestToken = token;
+			}
+			if (blueOn || engAc || (d.acLive === true && d.coldDark !== true)) {
 				s.livePower.coldDark = false;
 				s.livePower.fenixDuOn = true;
 				s.elec.acBus1 = true;
 				s.elec.acEss = true;
 				if (blueOn) s.elec.extPwr = true;
 				this._blueOn = blueOn;
-				if (blueOn && Number.isFinite(token)) {
-					if (this._selfTestToken == null) this._selfTestToken = token;
-					else if (token > this._selfTestToken) {
-						this._selfTestToken = token;
-						this._selfTestDone = false;
-						if (!engAc) {
-							this._extSelfTest = true;
-							this._startSelfTest();
-						}
-					}
+				if (lampRise && !engAc && !s.dmc.selfTest) {
+					this._selfTestDone = false;
+					this._extSelfTest = true;
+					this._startSelfTest();
 				}
-			} else {
+			} else if (this._darkAt && (Date.now() - this._darkAt) >= 2000) {
 				this._blueOn = false;
+				this._extLamp = false;
+				this._selfTestRise = false;
 				s.livePower.coldDark = true;
 				s.livePower.fenixDuOn = false;
 				s.elec.acBus1 = false;
@@ -2163,7 +2260,6 @@ function mount(tag, hostId, tplId){
 				s.dmc.selfTest = false;
 				s.dmc.selfTestLeftMs = 0;
 				s.dmc.ready = false;
-				this._selfTestDone = false;
 				this._allowLiveSelfTest = false;
 			}
 			/* no _emit — DU Update() reads snapshot() each rAF */
@@ -2203,6 +2299,10 @@ function mount(tag, hostId, tplId){
 			};
 			if (d.pitch != null) setSnap("pitch", d.pitch);
 			if (d.bank != null) setSnap("bank", d.bank);
+			if (d.fdPitch != null) f.fdPitch = Number(d.fdPitch);
+			if (d.fdBank != null) f.fdBank = Number(d.fdBank);
+			if (d.rud != null) f.rud = Number(d.rud);
+			if (d.rudderPedal != null) f.rudderPedal = Number(d.rudderPedal);
 			if (d.hdg != null) setSnap("hdg", d.hdg);
 			if (d.ias != null) setSnap("ias", d.ias);
 			if (d.alt != null) setSnap("alt", d.alt);
@@ -2481,6 +2581,9 @@ function mount(tag, hostId, tplId){
 			// Track DU / EXT edges for Fenix-accurate DMC self-test
 			const wasLive = !!this._prevAcLive;
 			this._prevAcLive = acLive;
+			const powerKnownFrame = d.extOnLamp != null || d.extPwrPb != null;
+			const firstPower = powerKnownFrame && this._openedLive !== true;
+			if (powerKnownFrame) this._openedLive = true;
 			const extPb = d.extPwrPb != null ? !!d.extPwrPb
 				: (d.extOnLamp != null ? !!d.extOnLamp : !!d.extPwr);
 			const prevExtPb = this._prevExtPwrPb;
@@ -2503,7 +2606,7 @@ function mount(tag, hostId, tplId){
 			const engAcHold = !!(apuNow || g1Now || g2Now);
 			const readyNow = !!(d.panelIrsReady);
 			if (d.panelIrsReady != null) s.livePower.panelIrsReady = readyNow;
-			const duPower = !!(extPb || extNow || engAcHold || readyNow);
+			const duPower = !!(extPb || extNow || engAcHold || (d.acLive === true && d.coldDark !== true));
 			const keepUp = duPower;
 			s.livePower.coldDark = !keepUp;
 			s.livePower.fenixDuOn = keepUp;
@@ -2518,6 +2621,7 @@ function mount(tag, hostId, tplId){
 			}
 			if (d.pfdBright != null && isFinite(Number(d.pfdBright))) s.flight.pfdBright = Number(d.pfdBright);
 			if (d.ndBright != null && isFinite(Number(d.ndBright))) s.flight.ndBright = Number(d.ndBright);
+			if (d.pfdBrightFo != null && isFinite(Number(d.pfdBrightFo))) s.flight.pfdBrightFo = Number(d.pfdBrightFo);
 			if (d.ecamBrightU != null && isFinite(Number(d.ecamBrightU))) s.flight.ecamBrightU = Number(d.ecamBrightU);
 			if (d.ecamBrightL != null && isFinite(Number(d.ecamBrightL))) s.flight.ecamBrightL = Number(d.ecamBrightL);
 			if (coldHeld && !pastPost && !serverAligned) {
@@ -2538,16 +2642,19 @@ function mount(tag, hostId, tplId){
 				this._setFma({ thr: "", thrMsg: "", vert: "", vertArm: "", lat: "", latArm: "", appr: "", appr2: "", ap: "", fd: "", athr: "" });
 				s.fmgc.phase = "COLD";
 				this._allowLiveSelfTest = false;
-				this._duWasOff = true;
+				if (this._powerSample) this._duWasOff = true;
 			} else {
 				if (this._liveLock) {
-					if (this._duSeen == null) {
-						/* Power already on when the Main opens again: keep the picture. */
+					if (powerKnownFrame && this._duSeen == null) {
+						/* First real sample after open. EXT already on is remembered, not a new test. */
 						this._duSeen = true;
+						this._powerSample = true;
 						this._duWasOff = false;
-						s.dmc.selfTest = false;
-						s.dmc.selfTestLeftMs = 0;
-						if (!s.dmc.selfTest) s.dmc.ready = true;
+						if (duOn || extPb) this._selfTestDone = true;
+						if (!s.dmc.selfTest) {
+							s.dmc.selfTestLeftMs = 0;
+							s.dmc.ready = true;
+						}
 					} else if (this._duWasOff) {
 						/* Real power-up only. Pushback, aligned IRS, or a finished test stays on the flight displays. */
 						this._duWasOff = false;
@@ -2563,8 +2670,12 @@ function mount(tag, hostId, tplId){
 						s.dmc.ready = true;
 					}
 					if (acLive || duOn) this._liveSeenPowered = true;
-				} else if (!wasLive && acLive) {
-					this._startSelfTest();
+				} else if (!wasLive && acLive && !firstPower) {
+					if (extRising && this._darkAt && (Date.now() - this._darkAt) >= 2000 && !engAcHold && !s.dmc.selfTest) {
+						this._selfTestDone = false;
+						this._extSelfTest = true;
+						this._startSelfTest();
+					}
 				} else if (s.dmc.selfTest) {
 					// countdown in tick()
 				} else {
@@ -2613,7 +2724,7 @@ function mount(tag, hostId, tplId){
 				 * Live: server attValid/hdgValid are authoritative.
 				 * Aligning / not aligned → hard No-IRS (no aligned flicker).
 				 */
-				if (!anyIrOn || s.adirs.aligning || !s.adirs.aligned) {
+				if (!anyIrOn) {
 					s.adirs.attValid = false;
 					s.adirs.hdgValid = false;
 					this._attOkHi = 0; this._attOkLo = 0;
@@ -2622,23 +2733,23 @@ function mount(tag, hostId, tplId){
 					const srvAtt = d.attValid === true;
 					const srvHdg = d.hdgValid != null ? !!d.hdgValid
 						: (srvAtt && s.adirs.ir1 !== "ATT" && s.adirs.ir2 !== "ATT");
-					if (srvAtt) {
+					if (srvAtt && !anyAligning) {
 						this._attOkHi = (this._attOkHi || 0) + 1;
 						this._attOkLo = 0;
 						if (this._attOkHi >= 1) s.adirs.attValid = true;
 					} else {
 						this._attOkLo = (this._attOkLo || 0) + 1;
 						this._attOkHi = 0;
-						if (this._attOkLo >= 8) s.adirs.attValid = false;
+						if (this._attOkLo >= 1) s.adirs.attValid = false;
 					}
-					if (srvHdg) {
+					if (srvHdg && !anyAligning) {
 						this._hdgOkHi = (this._hdgOkHi || 0) + 1;
 						this._hdgOkLo = 0;
 						if (this._hdgOkHi >= 1) s.adirs.hdgValid = true;
 					} else {
 						this._hdgOkLo = (this._hdgOkLo || 0) + 1;
 						this._hdgOkHi = 0;
-						if (this._hdgOkLo >= 8) s.adirs.hdgValid = false;
+						if (this._hdgOkLo >= 1) s.adirs.hdgValid = false;
 					}
 				}
 				if (d.gpsPrimary != null) s.nav.gpsPrimary = !!d.gpsPrimary;
@@ -2840,6 +2951,7 @@ function mount(tag, hostId, tplId){
 			if (d.fcuAlt != null && d.fcuAlt > 0) s.fmgc.altTarget = d.fcuAlt;
 			if (d.fcuHdg != null) s.fmgc.hdgSel = ((Number(d.fcuHdg) % 360) + 360) % 360;
 			if (d.fcuVs != null) s.fmgc.vsTarget = d.fcuVs;
+			if (d.vsMode != null) s.fmgc.vsMode = Number(d.vsMode);
 			if (d.spdManaged != null) s.fmgc.spdManaged = !!d.spdManaged;
 			if (d.hdgManaged != null) s.fmgc.hdgManaged = !!d.hdgManaged;
 			if (d.hdgDashed != null) s.fmgc.hdgDashed = !!d.hdgDashed;
@@ -4154,15 +4266,19 @@ function mount(tag, hostId, tplId){
 		if (this._irsState === s) return;
 		this._irsState = s;
 		const noir = s === "noir";
+		const showAtt = s !== "noir";
+		const showHdg = s === "ok";
 		if (this._els.flags) this._els.flags.style.display = noir ? "block" : "none";
-		if (this._els.irsOk) this._els.irsOk.style.display = noir ? "none" : "block";
-		if (this._els.attGroup) this._els.attGroup.style.display = noir ? "none" : "block";
-		if (this._els.attFixed) this._els.attFixed.style.display = noir ? "none" : "block";
-		if (this._els.spdGroup) this._els.spdGroup.style.visibility = noir ? "hidden" : "visible";
-		if (this._els.altGroup) this._els.altGroup.style.visibility = noir ? "hidden" : "visible";
-		if (this._els.hdgGroup) this._els.hdgGroup.style.visibility = noir ? "hidden" : "visible";
-		if (this._els.vsiGroup) this._els.vsiGroup.style.visibility = noir ? "hidden" : "visible";
-		if (this._els.fmaGroup) this._els.fmaGroup.style.visibility = noir ? "hidden" : "visible";
+		if (this._els.irsOk) this._els.irsOk.style.display = showAtt ? "block" : "none";
+		if (this._els.attGroup) this._els.attGroup.style.display = showAtt ? "block" : "none";
+		if (this._els.attFixed) this._els.attFixed.style.display = showAtt ? "block" : "none";
+		if (this._els.spdGroup) this._els.spdGroup.style.visibility = showAtt ? "visible" : "hidden";
+		if (this._els.altGroup) this._els.altGroup.style.visibility = showAtt ? "visible" : "hidden";
+		if (this._els.hdgGroup) this._els.hdgGroup.style.visibility = showHdg ? "visible" : "hidden";
+		if (this._els.vsiGroup) this._els.vsiGroup.style.visibility = showAtt ? "visible" : "hidden";
+		if (this._els.fmaGroup) this._els.fmaGroup.style.visibility = showHdg ? "visible" : "hidden";
+		const hdgFlag = this.querySelector("#pfd-hdg-only-flag");
+		if (hdgFlag) hdgFlag.style.display = s === "att" ? "block" : "none";
 		if (this._els.irsPhoto) this._els.irsPhoto.style.display = "none";
 		if (this._els.aiPhoto) this._els.aiPhoto.style.display = "none";
 		if (noir) {
@@ -4182,6 +4298,8 @@ function mount(tag, hostId, tplId){
 			display: q("#pfd-display"),
 			fmaThr: q("#pfd-fma-thr"),
 			fmaAthr: q("#pfd-fma-athr"),
+			fmaLvr: q("#pfd-fma-lvr"),
+			fmaChk: q("#pfd-fma-chk"),
 			fmaManBox: q("#pfd-fma-man-box"),
 			fmaVert: q("#pfd-fma-vert"),
 			fmaVertArm: q("#pfd-fma-vert-arm"),
@@ -4202,6 +4320,7 @@ function mount(tag, hostId, tplId){
 			slip: q("#pfd-slip"),
 			bankTicks: q("#pfd-bank-ticks"),
 			fd: q("#pfd-fd"),
+			rudderMsg: q("#pfd-rudder-msg"),
 			fdH: q("#pfd-fd-h"),
 			fdV: q("#pfd-fd-v"),
 			bird: q("#pfd-bird"),
@@ -4238,6 +4357,8 @@ function mount(tag, hostId, tplId){
 			minsVal: q("#pfd-mins-val"),
 			qnh: q("#pfd-qnh"),
 			checkAlt: q("#pfd-check-alt"),
+			flLbl: q("#pfd-fl"),
+			flBox: q("#pfd-fl-box"),
 			stdBox: q("#pfd-std-box"),
 			vsiNeedle: q("#pfd-vsi-needle"),
 			vsiNeedleOutline: q("#pfd-vsi-needle-outline"),
@@ -4304,12 +4425,16 @@ function mount(tag, hostId, tplId){
 		const g = this._els.pitchLadder;
 		this._clear(g);
 		/* Fenix PitchGroup ladder — fixed paths relative to horizon y=80.823 */
-		/* Positive pitch only. Fenix draws 10/20 on the blue sky, not on the brown ground. */
+		/* Fenix draws 10/20/30 on the sky and the same numbers on the ground. */
 		const lines = [
 			"m66.406 76.323h5", "m64.406 71.823h9", "m66.406 67.323h5", "m59.406 62.823h19",
 			"m66.406 58.323h5", "m64.406 53.823h9", "m66.406 49.323h5", "m59.406 44.823h19",
 			"m66.406 40.573h5", "m64.406 36.823h9", "m66.406 33.573h5", "m55.906 30.823h26",
-			"m52.906 10.823h32", "m47.906-19.177h42"
+			"m52.906 10.823h32", "m47.906-19.177h42",
+			"m66.406 85.323h5", "m64.406 89.823h9", "m66.406 94.323h5", "m59.406 98.823h19",
+			"m66.406 103.323h5", "m64.406 107.823h9", "m66.406 112.323h5", "m59.406 116.823h19",
+			"m66.406 121.073h5", "m64.406 124.823h9", "m66.406 128.073h5", "m55.906 130.823h26",
+			"m52.906 150.823h32", "m47.906 180.823h42"
 		];
 		for (let i = 0; i < lines.length; i++) {
 			g.appendChild(this._svg("path", {
@@ -4320,7 +4445,10 @@ function mount(tag, hostId, tplId){
 		const labels = [
 			{ x: 55.5, y: 65.3, t: "10" }, { x: 82.3, y: 65.3, t: "10" },
 			{ x: 52.5, y: 47.3, t: "20" }, { x: 85.3, y: 47.3, t: "20" },
-			{ x: 48.5, y: 33.5, t: "30" }, { x: 89.3, y: 33.5, t: "30" }
+			{ x: 48.5, y: 33.5, t: "30" }, { x: 89.3, y: 33.5, t: "30" },
+			{ x: 55.5, y: 96.35, t: "10" }, { x: 82.3, y: 96.35, t: "10" },
+			{ x: 52.5, y: 114.35, t: "20" }, { x: 85.3, y: 114.35, t: "20" },
+			{ x: 48.5, y: 128.15, t: "30" }, { x: 89.3, y: 128.15, t: "30" }
 		];
 		for (let i = 0; i < labels.length; i++) {
 			const L = labels[i];
@@ -4408,7 +4536,7 @@ function mount(tag, hostId, tplId){
 		if (dhEl) dhEl.style.display = fmt.showDh ? "" : "none";
 	}
 
-	_drawSpeedTape(ias, fac, trend, onGround) {
+	_drawSpeedTape(ias, fac, trend, onGround, mach) {
 		const g = this._els.spdScroll;
 		const chars = this._els.spdChars;
 		const mid = this._spdMidY;
@@ -4458,7 +4586,12 @@ function mount(tag, hostId, tplId){
 		/* Fenix hides VLS / alpha bars on the ground. They were the thick amber line past 0. */
 		const showSpdBars = !onGround;
 		if (fac) {
-			const vmax = Number(fac.vmax) || 0;
+			let vmax = Number(fac.vmax) || 0;
+			const machNow = Number(mach) || 0;
+			if (machNow > 0.4 && spd > 60) {
+				const mmoIas = (spd / machNow) * 0.82;
+				vmax = vmax > 0 ? Math.min(vmax, mmoIas) : mmoIas;
+			}
 			if (showSpdBars && vmax > 0 && (spd - vmax) >= -this._spdDisplayRange) {
 				const delta = Math.min(spd - vmax, this._spdDisplayRange);
 				const offset = delta * px;
@@ -4471,6 +4604,16 @@ function mount(tag, hostId, tplId){
 					"stroke-width": "0.11",
 					transform: "translate(0," + offset.toFixed(2) + ")"
 				}));
+				const yTop = 38.09;
+				const yV = mid - (vmax - spd) * px;
+				if (yV > yTop + 0.8) {
+					const redBot = Math.min(yV, 100);
+					chars.appendChild(this._svg("path", {
+						id: "VMaxIndicator",
+						d: "m19.031 " + yTop.toFixed(3) + "h3.425v" + (redBot - yTop).toFixed(3) + "h-3.425z",
+						fill: "#ff0000"
+					}));
+				}
 			}
 			const vls = Number(fac.vls) || 0;
 			const vProt = Number(fac.valphaprot || (vls > 0 ? vls - 8 : 0)) || 0;
@@ -4497,15 +4640,26 @@ function mount(tag, hostId, tplId){
 					transform: "translate(0," + offset.toFixed(2) + ")"
 				}));
 			}
-			/* Red Alpha Max bar only from a live EIS value — not the ground synthetic strip */
-			if (showSpdBars && fac.valphamaxLive && vAmax > 0 && raw > 40 && (vAmax - spd) > -this._spdDisplayRange) {
-				const delta = spd - this._spdDisplayRange - vAmax;
-				const offset = delta * px;
+			/* Red wall from the bottom once speed falls toward alpha max. Amber sits just above it. */
+			if (showSpdBars && vAmax > 0 && raw > 60 && (vAmax - spd) > -this._spdDisplayRange) {
+				const yMax = mid - (vAmax - spd) * px;
+				const yBot = 123.56;
+				const redTop = Math.max(38, Math.min(yBot - 0.6, yMax));
 				chars.appendChild(this._svg("path", {
 					id: "VAlimIndicator",
-					d: "m19.031 123.56h3.425v" + offset.toFixed(3) + "h-3.425z",
+					d: "m19.031 " + redTop.toFixed(3) + "h3.425v" + (yBot - redTop).toFixed(3) + "h-3.425z",
 					fill: "#ff0000"
 				}));
+				if (vls > vAmax) {
+					const yVls = mid - (vls - spd) * px;
+					const ambTop = Math.max(38, Math.min(redTop - 0.4, yVls));
+					if (redTop - ambTop > 0.6) {
+						chars.appendChild(this._svg("path", {
+							d: "m19.031 " + ambTop.toFixed(3) + "h2.4v" + (redTop - ambTop).toFixed(3) + "h-2.4z",
+							fill: "#e68000"
+						}));
+					}
+				}
 			}
 			if (fac.greendot) {
 				const y = mid - (fac.greendot - spd) * px;
@@ -4986,8 +5140,30 @@ function mount(tag, hostId, tplId){
 		if (!this._els.fd) return;
 		this._els.fd.style.display = (fdOn && !trkFpa) ? "block" : "none";
 		if (!fdOn || trkFpa) return;
-		if (this._els.fdH) this._els.fdH.setAttribute("y", String(this._attCy - this._horizonOffsetPx(pitch) * 0.25 - 0.45));
-		if (this._els.fdV) this._els.fdV.setAttribute("x", String(this._attCx - bank * 0.3 - 0.45));
+		/* Pitch bar: below the aircraft when the climb is steeper than the selected V/S. */
+		const vsT = Number(o.vsTarget) || 0;
+		const vsNow = Number(o.vs) || 0;
+		let dPitchDeg = 0;
+		if (Math.abs(vsT) >= 50) dPitchDeg = Math.max(-16, Math.min(16, (vsNow - vsT) / 250));
+		/* The green cross stays on the aircraft. Heading does not move it. */
+		const y = Math.max(58, Math.min(104, this._attCy + dPitchDeg * 1.8));
+		const x = this._attCx;
+		if (this._els.fdH) this._els.fdH.setAttribute("y", String(y - 0.45));
+		if (this._els.fdV) this._els.fdV.setAttribute("x", String(x - 0.45));
+	}
+
+	_updateRudderMsg(st, ias) {
+		const el = this._els.rudderMsg;
+		if (!el) return;
+		const f = st && st.flight ? st.flight : {};
+		const onGnd = !!f.onGround;
+		let pedal = Math.abs(Number(f.rudderPedal) || 0);
+		let rud = Math.abs(Number(f.rud) || 0);
+		if (pedal > 100) pedal /= 16383;
+		else if (pedal > 1.5) pedal /= 100;
+		if (rud > 1.5) rud = Math.min(1, rud / 16);
+		const pressed = pedal > 0.08 || rud > 0.05;
+		el.style.display = (!onGnd && ias > 40 && pressed) ? "" : "none";
 	}
 
 	_updateVsi(vs) {
@@ -5035,7 +5211,7 @@ function mount(tag, hostId, tplId){
 				this._els.fmaThr.setAttribute("class", "pfd-fma-man");
 			} else {
 				this._els.fmaThr.textContent = thr;
-				this._els.fmaThr.setAttribute("class", thr === "REV" ? "pfd-fma-man" : "pfd-fma");
+				this._els.fmaThr.setAttribute("class", thr === "REV" ? "pfd-fma-man" : "pfd-fma-thr");
 			}
 		}
 		if (this._els.fmaAthr) {
@@ -5050,19 +5226,55 @@ function mount(tag, hostId, tplId){
 				this._els.fmaAthr.setAttribute("class", "pfd-fma-armed");
 			}
 		}
-		if (this._els.fmaVert) this._els.fmaVert.textContent = f.vert || "";
+		if (this._els.fmaVert) {
+			const vert = f.vert || "";
+			const vsVal = vert.match(/^(V\/S|FPA)\s+([+\-]?\d+(?:\.\d+)?)$/);
+			this._els.fmaVert.textContent = "";
+			if (vsVal) {
+				this._els.fmaVert.setAttribute("class", "pfd-fma-vs");
+				const mode = this._svg("tspan", { fill: "#00ff00" });
+				mode.textContent = vsVal[1];
+				const val = this._svg("tspan", { fill: "#00ffff" });
+				val.textContent = " " + vsVal[2];
+				this._els.fmaVert.appendChild(mode);
+				this._els.fmaVert.appendChild(val);
+			} else {
+				this._els.fmaVert.textContent = vert;
+				this._els.fmaVert.setAttribute("class", vert.length > 5 ? "pfd-fma-vs" : "pfd-fma");
+			}
+		}
 		if (this._els.fmaVertArm) {
 			this._els.fmaVertArm.textContent = f.vert ? (f.vertArm || "") : "";
 		}
-		if (this._els.fmaLat) this._els.fmaLat.textContent = f.lat || "";
+		if (this._els.fmaLat) {
+			this._els.fmaLat.textContent = f.lat || "";
+			this._els.fmaLat.setAttribute("class", (f.lat || "").length > 5 ? "pfd-fma-vs" : "pfd-fma");
+		}
 		if (this._els.fmaLatArm) this._els.fmaLatArm.textContent = f.latArm || "";
 		if (this._els.fmaAppr) this._els.fmaAppr.textContent = f.appr || "";
 		if (this._els.fmaAppr2) this._els.fmaAppr2.textContent = f.appr2 || "";
 		if (this._els.fmaAp) this._els.fmaAp.textContent = f.ap || "";
-		if (this._els.fmaFd) this._els.fmaFd.textContent = f.fd || "";
+		if (this._els.fmaFd) {
+			this._els.fmaFd.textContent = f.fd || "";
+			this._els.fmaFd.setAttribute("y", f.ap ? "9.7" : "7.15");
+		}
 		/* 1 FD 2 is plain text. The white rectangle is only the 10 s change box. */
 		if (this._els.fmaFdBox) this._els.fmaFdBox.style.display = "none";
-		if (this._els.fmaAthr2) this._els.fmaAthr2.textContent = f.athr || "";
+		if (this._els.fmaAthr2) {
+			this._els.fmaAthr2.textContent = f.athr || "";
+			this._els.fmaAthr2.setAttribute("class", "pfd-fma-athr-st");
+			this._els.fmaAthr2.setAttribute("y", f.ap ? "14.4" : "13.5");
+		}
+		if (this._els.fmaLvr) {
+			const lvr = f.thrMsg === "LVR CLB" ? "LVR CLB" : "";
+			this._els.fmaLvr.textContent = lvr;
+			this._els.fmaLvr.style.display = lvr ? "" : "none";
+		}
+		if (this._els.fmaChk) {
+			const chk = f.spdChk || "";
+			this._els.fmaChk.textContent = chk;
+			this._els.fmaChk.style.display = chk ? "" : "none";
+		}
 		this._refreshFmaHighlights(fmgc);
 	}
 
@@ -5099,24 +5311,25 @@ function mount(tag, hostId, tplId){
 			const selfSec = st ? Math.ceil(st.dmc.selfTestLeftMs / 1000) : (SimVar.GetSimVarValue("L:CUSTOM_AC_DMC_SELFTEST_SEC", "number") || 0);
 			const irOff = !!(st && st.adirs && st.adirs.ir1 === "OFF" && st.adirs.ir2 === "OFF" && st.adirs.ir3 === "OFF");
 			const attOk = st
-				? !!(st.adirs.attValid && st.adirs.aligned && !st.adirs.aligning && !irOff)
+				? !!(st.adirs.attValid && !irOff)
 				: (SimVar.GetSimVarValue("L:CUSTOM_AC_ATT_VALID", "number") > 0.5);
 			const hdgOk = st
-				? !!(st.adirs.hdgValid && !st.adirs.aligning)
+				? !!(st.adirs.hdgValid && !st.adirs.aligning && !irOff)
 				: attOk;
 			this._gateCached = { coldDark, acBus, selfTest, selfSec, attOk, hdgOk };
 		}
 		const { coldDark, acBus, selfTest, selfSec, attOk, hdgOk } = this._gateCached;
 
-		if (this._els.svg && st && st.flight && st.flight.pfdBright != null) {
-			const b = Number(st.flight.pfdBright);
-			if (Number.isFinite(b)) this._els.svg.style.filter = "brightness(" + Math.max(0, Math.min(1, b)).toFixed(3) + ")";
+		if (this._els.svg && st && st.flight && st.flight.pfdBrightFo != null) {
+			const b = Number(st.flight.pfdBrightFo);
+			if (Number.isFinite(b) && b > 0.02) this._els.svg.style.filter = "brightness(" + Math.max(0, Math.min(1, b)).toFixed(3) + ")";
+			else this._els.svg.style.filter = "";
 		}
 		if (this._els.blackout) {
 			const extPb = !!(st && ((st.livePower && (st.livePower.extPwrPb || st.livePower.extOn)) || (st.elec && st.elec.extPwr)));
 			const engAc = !!(st && st.elec && (st.elec.gen1 || st.elec.gen2 || st.elec.apuGen));
 			const ready = !!(st && st.livePower && st.livePower.panelIrsReady);
-			const duPower = extPb || engAc || ready;
+			const duPower = extPb || engAc || !!(st && st.livePower && st.livePower.fenixDuOn && !st.livePower.coldDark);
 			this._els.blackout.style.display = duPower ? "none" : "flex";
 			if (!duPower && this._els.blackout.innerHTML) this._els.blackout.innerHTML = "";
 		}
@@ -5140,9 +5353,9 @@ function mount(tag, hostId, tplId){
 			return;
 		}
 
-		const irsOk = !!(attOk && hdgOk);
-		this._setIrsState(irsOk ? "ok" : "noir");
-		if (!irsOk) return;
+		const irsMode = !attOk ? "noir" : (hdgOk ? "ok" : "att");
+		this._setIrsState(irsMode);
+		if (irsMode === "noir") return;
 
 		const pitch = st ? st.flight.pitch : (Number(SimVar.GetSimVarValue("L:CUSTOM_AC_PITCH_DEMO", "number")) || 0);
 		const bank = st ? st.flight.bank : (Number(SimVar.GetSimVarValue("PLANE BANK DEGREES", "degrees")) || 0);
@@ -5204,13 +5417,18 @@ function mount(tag, hostId, tplId){
 			fpa: fpa,
 			drift: drift,
 			fpaTarget: fpaTarget,
-			trkErr: trkErr
+			trkErr: trkErr,
+			vs: vs,
+			vsTarget: Number(fmgc.vsTarget) || 0,
+			track: track,
+			hdgSel: Number(fmgc.hdgSel)
 		});
+		this._updateRudderMsg(st, ias);
 
 		const f = fmgc.fma || {};
 		const fmaKey = (f.thr || "") + "|" + (f.thrMsg || "") + "|" + (f.vert || "") + "|" + (f.vertArm || "")
 			+ "|" + (f.lat || "") + "|" + (f.latArm || "") + "|" + (f.appr || "") + "|" + (f.appr2 || "")
-			+ "|" + (f.ap || "") + "|" + (f.fd || "") + "|" + (f.athr || "") + "|" + !!fmgc.fd + "|" + !!fmgc.ap1;
+			+ "|" + (f.ap || "") + "|" + (f.fd || "") + "|" + (f.athr || "") + "|" + (f.spdChk || "") + "|" + !!fmgc.fd + "|" + !!fmgc.ap1;
 		if (fmaKey !== this._lastFmaKey) {
 			this._updateFma(fmgc);
 			this._lastFmaKey = fmaKey;
@@ -5237,7 +5455,7 @@ function mount(tag, hostId, tplId){
 		this._updateMarkers(st);
 		this._updateRadioAlt(radioAlt, fmgc.dh);
 		const onGround = !!(st && st.flight && st.flight.onGround);
-		this._drawSpeedTape(ias, fac, trend, onGround);
+		this._drawSpeedTape(ias, fac, trend, onGround, st && st.flight && st.flight.mach);
 		this._drawAltTape(alt, radioAlt);
 		this._updateAltSelBug(alt, fmgc.altTarget);
 		this._updateAltMda(alt, fmgc.mda);
@@ -5249,9 +5467,13 @@ function mount(tag, hostId, tplId){
 		this._updateSelHdgBug(hdg, selHdg, dashed);
 
 		if (this._els.spdTgt) {
-			const showSpdTgt = (fmgc.iasTarget || 0) > 30;
-			this._els.spdTgt.textContent = showSpdTgt ? String(Math.round(fmgc.iasTarget || 100)) : "";
+			const tgtSpd = fmgc.iasTarget || 0;
+			const onSpdTape = tgtSpd > 30 && Math.abs(tgtSpd - ias) <= this._spdDisplayRange;
+			const below = tgtSpd > 30 && tgtSpd < ias - this._spdDisplayRange;
+			this._els.spdTgt.textContent = (tgtSpd > 30 && !onSpdTape) ? String(Math.round(tgtSpd)) : "";
 			this._els.spdTgt.setAttribute("class", fmgc.spdManaged ? "pfd-magenta" : "pfd-cyan");
+			this._els.spdTgt.setAttribute("y", below ? "127.4" : "35.5");
+			if (this._els.mach) this._els.mach.setAttribute("y", below ? "134.2" : "128.5");
 		}
 		if (this._els.spdSelBug) {
 			const tgt = fmgc.iasTarget || 0;
@@ -5301,7 +5523,7 @@ function mount(tag, hostId, tplId){
 			} else {
 				this._els.altTgt.textContent = altText;
 				this._els.altTgt.setAttribute("class", cls);
-				this._els.altTgt.setAttribute("y", (at < alt) ? "128.7" : "35.5");
+				this._els.altTgt.setAttribute("y", (at < alt) ? (std ? "123.6" : "128.7") : "35.5");
 			}
 		}
 		if (this._els.qnh) {
@@ -5309,6 +5531,8 @@ function mount(tag, hostId, tplId){
 				this._els.qnh.textContent = "STD";
 				this._els.qnh.setAttribute("class", "pfd-std");
 				if (this._els.stdBox) this._els.stdBox.style.display = "block";
+				if (this._els.flLbl) this._els.flLbl.style.display = "block";
+				if (this._els.flBox) this._els.flBox.style.display = "block";
 			} else {
 				const unit = (st && st.flight && st.flight.baroUnit)
 					? String(st.flight.baroUnit)
@@ -5324,6 +5548,8 @@ function mount(tag, hostId, tplId){
 				}
 				this._els.qnh.setAttribute("class", "pfd-qnh");
 				if (this._els.stdBox) this._els.stdBox.style.display = "none";
+				if (this._els.flLbl) this._els.flLbl.style.display = "none";
+				if (this._els.flBox) this._els.flBox.style.display = "none";
 			}
 		}
 		if (this._els.checkAlt) {
@@ -5358,13 +5584,23 @@ registerInstrument("myowna320-pfd-element", MyOwnA320PFD);
  else wrap.style.transform="";
  function fitDu(){
   const host=document.getElementById("host");
-  if(!host||!wrap) return;
-  wrap.style.width="100%"; wrap.style.height="100%";
-  host.style.width="100%"; host.style.height="100%";
+  if(host&&wrap){
+   wrap.style.width="100%"; wrap.style.height="100%";
+   host.style.width="100%"; host.style.height="100%";
+  }
+  const svg=document.getElementById("pfd-svg");
+  if(!svg) return;
+  svg.setAttribute("preserveAspectRatio","none");
+  svg.style.position="fixed";
+  svg.style.left="0";
+  svg.style.top="0";
+  svg.style.width="100vw";
+  svg.style.height="100vh";
  }
  fitDu();
  window.addEventListener("resize", fitDu);
  window.__du=mount("myowna320-pfd-element","host-du","MyOwnA320PFD");
+ fitDu();
  const core=window.A320Core;
  const Bridge=window.A320LiveBridge;
  const liveBr=Bridge? new Bridge(core):null;

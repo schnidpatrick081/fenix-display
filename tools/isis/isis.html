@@ -8,6 +8,7 @@
 html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Consolas","Lucida Console",monospace}
 #root{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center}
 svg{width:min(100vw,100vh);height:min(100vw,100vh);background:#000;will-change:opacity}
+html.fill svg{width:100%;height:100%}
 #blackout{position:absolute;inset:0;background:#000;color:#0f6;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;z-index:20;letter-spacing:.12em}
 #blackout .w{font-size:36px;font-weight:700}
 #selftest{position:absolute;inset:0;background:#000;color:#0f0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;z-index:21;font-size:22px}
@@ -16,6 +17,8 @@ svg{width:min(100vw,100vh);height:min(100vw,100vh);background:#000;will-change:o
 #rst-flash{position:absolute;inset:0;display:none;align-items:center;justify-content:center;z-index:16;pointer-events:none;color:#ffcc00;font-size:28px;font-weight:700;letter-spacing:.14em;text-shadow:0 0 12px #000}
 #att-flag{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);display:none;align-items:center;justify-content:center;z-index:30;pointer-events:none;color:#ff2a2a;font-size:42px;font-weight:700;letter-spacing:.18em;border:3px solid #ff2a2a;padding:6px 18px;background:#000}
 </style>
+<link rel="stylesheet" href="/du_mip.css"/>
+<script src="/du_mip.js"></script>
 </head>
 <body translate="no" class="notranslate">
 <div id="root">
@@ -109,6 +112,9 @@ svg{width:min(100vw,100vh);height:min(100vw,100vh);background:#000;will-change:o
 </div>
 <script>
 (function(){
+  try{
+    if(new URLSearchParams(location.search||"").get("fill")==="1") document.documentElement.classList.add("fill");
+  }catch(e){}
   function serverBase(){
     try{
       const qs=new URLSearchParams(location.search||"");
@@ -190,7 +196,7 @@ svg{width:min(100vw,100vh);height:min(100vw,100vh);background:#000;will-change:o
   /* lighter tapes — fewer nodes = less transform cost */
   function fillSpdTape(g){
     g.innerHTML="";
-    for(let v=0;v<=400;v+=10){
+    for(let v=30;v<=400;v+=10){
       const y=CY - v*3.4;
       const major=v%20===0;
       const ln=document.createElementNS("http://www.w3.org/2000/svg","line");
@@ -221,7 +227,7 @@ svg{width:min(100vw,100vh);height:min(100vw,100vh);background:#000;will-change:o
         const t=document.createElementNS("http://www.w3.org/2000/svg","text");
         t.setAttribute("x",400); t.setAttribute("y",y+5);
         t.setAttribute("text-anchor","start"); t.setAttribute("fill","#fff"); t.setAttribute("font-size","13");
-        t.textContent=String(Math.round(v/100)).padStart(3,"0");
+        t.textContent=String(Math.round(v/100));
         g.appendChild(t);
       }
     }
@@ -294,26 +300,33 @@ svg{width:min(100vw,100vh);height:min(100vw,100vh);background:#000;will-change:o
     const powerOn=extPb || engAc || bats || !!state.ready;
     state.batOn=bats;
     state.extPb=extPb;
-    state.attOk=d.attValid===true;
+    state.attOk = d.isisAtt===true;
     const token=Number(d.selfTestToken);
-    if(powerOn){
-      const darkFor=state._darkAt ? (Date.now()-state._darkAt) : 0;
+    const powerKnown=d.extOnLamp!=null || d.extPwrPb!=null || is.extPwrPb!=null;
+    if(Number.isFinite(token)){
+      if(_selfTok==null) _selfTok=token;
+      else if(token>_selfTok) _selfTok=token;
+    }
+    if(!powerKnown){
+      /* Lamp not read yet. Remember nothing and do not start a test. */
+    } else if(!state._extSeen){
+      state._extSeen=true;
+      state._darkAt=0;
+      state.coldDark=!powerOn;
+      state.acLive=!!powerOn;
+    } else if(powerOn){
+      const held=!!(state._darkAt && (Date.now()-state._darkAt)>=2000);
       state._darkAt=0;
       state.coldDark=false; state.acLive=true;
-      /* Fenix ISIS shows SELF TEST when it comes up from dark, same as the DUs. */
-      if(darkFor>=400 && !engAc){
+      if(!engAc && !state.selfTest && held && extPb){
         state.selfTest=true; state.selfLeft=40000;
-      } else if(extPb && Number.isFinite(token) && _selfTok!=null && token>_selfTok && !engAc){
-        state.selfTest=true; state.selfLeft=40000;
-      }
-      if(Number.isFinite(token)){
-        if(_selfTok==null) _selfTok=token;
-        else if(token>_selfTok) _selfTok=token;
       }
     } else {
       if(!state._darkAt) state._darkAt=Date.now();
-      state.coldDark=true; state.acLive=false;
-      state.selfTest=false; state.selfLeft=0;
+      if((Date.now()-state._darkAt)>=2000){
+        state.coldDark=true; state.acLive=false;
+        state.selfTest=false; state.selfLeft=0;
+      }
     }
     state.pitch=Number(d.pitch!=null?d.pitch:(is.pitch!=null?is.pitch:0))||0;
     state.bank=Number(d.bank!=null?d.bank:(is.bank!=null?is.bank:0))||0;
@@ -433,11 +446,12 @@ svg{width:min(100vw,100vh);height:min(100vw,100vh);background:#000;will-change:o
     el.attPitch.setAttribute("transform", attXf);
     el.bankPtr.setAttribute("transform","rotate("+(Number(state.bank))+" "+CX+" "+CY+")");
 
-    el.spdTape.setAttribute("transform","translate(0 "+(state.ias*3.4)+")");
+    const iasShown=Math.max(30, Number(state.ias)||0);
+    el.spdTape.setAttribute("transform","translate(0 "+(iasShown*3.4)+")");
     el.altTape.setAttribute("transform","translate(0 "+(state.alt*0.34)+")");
 
     const iasOk=state.ias>30;
-    el.spd.textContent=iasOk?String(Math.round(state.ias)):"---";
+    el.spd.textContent=String(Math.round(iasShown));
     const a=Math.max(0, Math.round(state.alt));
     el.altHi.textContent=String(Math.floor(a/1000)).padStart(2,"0");
     el.altLo.textContent=String(a%1000).padStart(3,"0");

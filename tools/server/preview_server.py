@@ -2,28 +2,39 @@
 from __future__ import annotations
 
 import base64
+import ctypes
 import hashlib
 import json
 import math
 import os
 import re
+import select
 import socket
 import sqlite3
 import struct
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
+from ctypes import wintypes
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
-if getattr(sys, "frozen", False):
-    ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
-else:
-    ROOT = Path(__file__).resolve().parents[2]
+def _preview_root() -> Path:
+    if getattr(sys, "frozen", False):
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+        installed = Path(base) / "MyOwnA320" / "package"
+        if (installed / "tools" / "server" / "preview_server.py").is_file():
+            return installed
+        return Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
+    return Path(__file__).resolve().parents[2]
+
+
+ROOT = _preview_root()
 TOOLS = ROOT / "tools"
 AIRAC_DB = ROOT / "data" / "airac" / "airac.sqlite"
 FENIX_ROOT = Path(r"C:\Users\schmi\Desktop\Display fenix\PackageSources\html_ui")
@@ -224,6 +235,606 @@ def _set_network_mode(mode: str) -> dict:
     return _net_status_now()
 
 
+_DCDU_POLLER = None
+_dcdu_lock = threading.Lock()
+_dcdu_hoppie_lock = threading.Lock()
+_dcdu_polled_at = 0.0
+_client_lock = threading.Lock()
+_dcdu_mode = ""
+_dcdu_pref = ""  # user choice on the DCDU tab; ClientWatch must not wipe it
+_dcdu_test = False
+_clients = {"vatsim": False, "ivao": False, "vatsimApp": "", "ivaoApp": ""}
+_dcdu = {
+    "callsign": "",
+    "logon": "",
+    "msgs": [],
+    "seq": 1,
+    "error": "",
+    "link": "",
+}
+_VRAAS_ENGINE = None
+
+
+def _vraas_engine():
+    # Held back until a later update. Starting it crashes the display process.
+    return None
+    global _VRAAS_ENGINE
+    if _VRAAS_ENGINE is not None:
+        return _VRAAS_ENGINE
+    try:
+        import sys as _sys
+        _sys.path.insert(0, str(TOOLS / "vraas"))
+        from vraas_engine import VraasEngine  # type: ignore
+
+        from vraas_engine import sample_from_payload  # type: ignore
+
+        def _from_live():
+            snap = snapshot_live()
+            return sample_from_payload(snap if isinstance(snap, dict) else {})
+
+        _VRAAS_ENGINE = VraasEngine(link=False, speak=False)
+        _VRAAS_ENGINE.set_flight_provider(_from_live)
+        _VRAAS_ENGINE.start()
+    except Exception as exc:
+        print("VRAAS:", exc)
+        _VRAAS_ENGINE = None
+    return _VRAAS_ENGINE
+
+
+def _vraas_public() -> dict:
+    eng = _vraas_engine()
+    if eng is None:
+        return {"ok": False, "phase": "STANDBY", "message": "engine offline", "runway_id": "—"}
+    return eng.status()
+_DCDU_KEYS = {
+    "WU": ("WILCO", "UNABLE", "STANDBY"),
+    "AN": ("AFFIRM", "NEGATIVE"),
+    "RO": ("ROGER",),
+}
+_DCDU_CODE = {
+    "WILCO": "WU", "UNABLE": "UN", "STANDBY": "ST",
+    "ROGER": "RO", "AFFIRM": "AF", "NEGATIVE": "NE",
+}
+
+
+def _dcdu_file() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+    return Path(base) / "MyOwnA320" / "dcdu_logon.json"
+
+
+def _dcdu_load() -> None:
+    global _dcdu_mode, _dcdu_pref
+    try:
+        raw = json.loads(_dcdu_file().read_text(encoding="utf-8"))
+    except Exception:
+        return
+    cs = str((raw or {}).get("callsign") or "").upper()
+    code = str((raw or {}).get("logon") or "")
+    net = str((raw or {}).get("network") or "").lower()
+    with _dcdu_lock:
+        if cs:
+            _dcdu["callsign"] = cs[:7]
+        if code:
+            _dcdu["logon"] = code[:32]
+    if net in ("vatsim", "ivao"):
+        with _client_lock:
+            _dcdu_pref = net
+            _dcdu_mode = net
+
+
+def _dcdu_save() -> None:
+    with _dcdu_lock:
+        payload = {"callsign": _dcdu["callsign"], "logon": _dcdu["logon"]}
+    with _client_lock:
+        if _dcdu_pref in ("vatsim", "ivao"):
+            payload["network"] = _dcdu_pref
+        elif _dcdu_mode in ("vatsim", "ivao"):
+            payload["network"] = _dcdu_mode
+    path = _dcdu_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _dcdu_note_error(text: str) -> None:
+    with _dcdu_lock:
+        _dcdu["error"] = str(text or "")[:80]
+        _dcdu["link"] = "error" if text else ""
+
+
+def _dcdu_network() -> str:
+    if _dcdu_test:
+        return "vatsim"
+    with _client_lock:
+        mode = _dcdu_mode or _dcdu_pref
+    return mode if mode in ("vatsim", "ivao") else ""
+
+
+def _dcdu_public() -> dict:
+    mode = _dcdu_network()
+    online = mode in ("vatsim", "ivao")
+    with _dcdu_lock:
+        logged = bool(_dcdu["callsign"] and _dcdu["logon"]) or _dcdu_test
+        return {
+            "ok": True,
+            "network": mode if online else "",
+            "logged": logged and online,
+            "callsign": _dcdu["callsign"],
+            "logon": _dcdu["logon"],
+            "error": _dcdu["error"],
+            "link": _dcdu["link"] if online else "stby",
+            "msgs": [
+                {
+                    "id": m["id"],
+                    "from": m["from"],
+                    "time": m["time"],
+                    "text": m["text"],
+                    "kind": m["kind"],
+                    "keys": list(m["keys"]),
+                    "answered": m["answered"],
+                    "test": bool(m.get("test")),
+                }
+                for m in _dcdu["msgs"][:16]
+            ],
+        }
+
+
+def _dcdu_set_network(mode: str) -> dict:
+    global _dcdu_mode, _dcdu_pref
+    mode = str(mode or "").lower()
+    if mode not in ("vatsim", "ivao", ""):
+        mode = ""
+    with _client_lock:
+        _dcdu_pref = mode
+        _dcdu_mode = mode
+    _dcdu_save()
+    poller = _DCDU_POLLER
+    if poller is not None:
+        poller.kick()
+    return _dcdu_public()
+
+
+def _dcdu_set_logon(callsign: str, logon: str, network: str | None = None) -> dict:
+    cs = "".join(ch for ch in str(callsign or "").upper() if ch.isalnum())[:7]
+    code = "".join(ch for ch in str(logon or "") if ch.isalnum())[:32]
+    if len(cs) < 2 or len(code) < 2:
+        _dcdu_note_error("logon")
+        return _dcdu_public()
+    with _dcdu_lock:
+        _dcdu["callsign"] = cs
+        _dcdu["logon"] = code
+        _dcdu["error"] = ""
+        _dcdu["link"] = ""
+    if network is not None:
+        _dcdu_set_network(network)
+    else:
+        _dcdu_save()
+    poller = _DCDU_POLLER
+    if poller is not None:
+        poller.kick()
+    return _dcdu_public()
+
+
+def _hoppie_blocks(text: str) -> list:
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        a = text.find("{", i)
+        if a < 0:
+            break
+        sp = text.find(" ", a + 1)
+        sp2 = text.find(" ", sp + 1) if sp > 0 else -1
+        inner = text.find("{", sp2 + 1) if sp2 > 0 else -1
+        if sp < 0 or sp2 < 0 or inner < 0:
+            break
+        depth = 0
+        j = inner
+        while j < n:
+            if text[j] == "{":
+                depth += 1
+            elif text[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        if j >= n or text[j] != "}":
+            break
+        out.append((text[a + 1:sp].strip(), text[sp + 1:sp2].strip().lower(), text[inner + 1:j]))
+        i = j + 1
+    return out
+
+
+def _cpdlc_view(packet: str) -> tuple:
+    parts = str(packet or "").split("/")
+    if len(parts) >= 6 and parts[1].lower() == "data2":
+        text = "/".join(parts[5:]).replace("_", " ").strip()
+        ra = parts[4].upper()
+        return parts[2], text, _DCDU_KEYS.get(ra, ())
+    return "", str(packet or "").replace("_", " ").strip(), ()
+
+
+def _dcdu_poll_once() -> None:
+    """One Hoppie session for every PC. A second poll at the same time drops the link."""
+    global _dcdu_polled_at
+    mode = _dcdu_network()
+    if mode not in ("vatsim", "ivao"):
+        with _dcdu_lock:
+            _dcdu["link"] = "stby"
+        return
+    with _dcdu_lock:
+        logon = _dcdu["logon"]
+        cs = _dcdu["callsign"]
+    if not logon or not cs:
+        with _dcdu_lock:
+            _dcdu["link"] = ""
+        return
+    with _dcdu_hoppie_lock:
+        if time.time() - _dcdu_polled_at < 1.2:
+            return
+        _dcdu_poll_request(logon, cs)
+        _dcdu_polled_at = time.time()
+
+
+def _dcdu_poll_request(logon: str, cs: str) -> None:
+    body = urlencode({
+        "logon": logon, "from": cs, "to": "SERVER", "type": "poll", "packet": "",
+    }).encode("ascii")
+    req = urllib.request.Request(
+        "https://www.hoppie.nl/acars/system/connect.html",
+        data=body,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        raw = resp.read(8000).decode("utf-8", "replace").strip()
+    low = raw.lower()
+    if low.startswith("error"):
+        _dcdu_note_error(raw[5:].strip(" {}")[:80] or "link")
+        return
+    if not low.startswith("ok"):
+        _dcdu_note_error("link")
+        return
+    added = 0
+    now_hm = time.strftime("%H:%M")
+    with _dcdu_lock:
+        seen = {(m["from"], m["kind"], m.get("packet") or "") for m in _dcdu["msgs"]}
+        for sender, kind, packet in _hoppie_blocks(raw):
+            key = (sender, kind, packet)
+            if key in seen or not sender:
+                continue
+            min_id, text, keys = _cpdlc_view(packet)
+            if not text:
+                continue
+            _dcdu["msgs"].insert(0, {
+                "id": _dcdu["seq"],
+                "from": sender[:8],
+                "time": now_hm,
+                "text": text[:180],
+                "kind": "cpdlc" if kind == "cpdlc" else "telex",
+                "keys": list(keys),
+                "min": min_id,
+                "packet": packet,
+                "answered": False,
+            })
+            _dcdu["seq"] += 1
+            seen.add(key)
+            added += 1
+        del _dcdu["msgs"][16:]
+        _dcdu["error"] = ""
+        _dcdu["link"] = "ok"
+    if added:
+        print("[dcdu] %s %d" % (_dcdu_network(), added), flush=True)
+
+
+def _dcdu_test_set(on: bool) -> dict:
+    """Inject or clear a local CPDLC sample so the DCDU can be checked without ATC."""
+    global _dcdu_test, _dcdu_pref, _dcdu_mode
+    if on:
+        mode = _dcdu_network()
+        if mode not in ("vatsim", "ivao"):
+            with _client_lock:
+                if _dcdu_pref not in ("vatsim", "ivao"):
+                    _dcdu_pref = "vatsim"
+                    _dcdu_mode = "vatsim"
+        with _dcdu_lock:
+            _dcdu_test = True
+            _dcdu["msgs"] = [m for m in _dcdu["msgs"] if not m.get("test")]
+            _dcdu["msgs"].insert(0, {
+                "id": _dcdu["seq"],
+                "from": "TEST",
+                "time": time.strftime("%H:%M"),
+                "text": "CLIMB TO AND MAINTAIN FL340",
+                "kind": "cpdlc",
+                "keys": ["WILCO", "UNABLE", "STANDBY"],
+                "min": "0",
+                "packet": "",
+                "answered": False,
+                "test": True,
+            })
+            _dcdu["seq"] += 1
+            _dcdu["error"] = ""
+            _dcdu["link"] = "ok"
+        return _dcdu_public()
+    with _dcdu_lock:
+        _dcdu_test = False
+        _dcdu["msgs"] = [m for m in _dcdu["msgs"] if not m.get("test")]
+        _dcdu["error"] = ""
+    return _dcdu_public()
+
+
+def _dcdu_check_now() -> dict:
+    """Immediate Hoppie poll for the DCDU tab check button."""
+    try:
+        _dcdu_poll_once()
+    except Exception:
+        _dcdu_note_error("link")
+    out = _dcdu_public()
+    out["checked"] = True
+    return out
+
+
+def _dcdu_reply(msg_id: int, word: str) -> dict:
+    word = str(word or "").upper()
+    code = _DCDU_CODE.get(word)
+    with _dcdu_lock:
+        msg = next((m for m in _dcdu["msgs"] if m["id"] == int(msg_id)), None)
+        logon = _dcdu["logon"]
+        cs = _dcdu["callsign"]
+        out_min = _dcdu["seq"]
+        _dcdu["seq"] = out_min + 1
+    if msg is None or not code or not logon or not cs:
+        return _dcdu_public()
+    if word not in msg["keys"]:
+        return _dcdu_public()
+    if msg.get("test"):
+        with _dcdu_lock:
+            msg["answered"] = word
+            _dcdu["error"] = ""
+            _dcdu["link"] = "ok"
+        return _dcdu_public()
+    packet = "/data2/%d/%s/%s/%s" % (out_min, msg.get("min") or "0", code, word)
+    body = urlencode({
+        "logon": logon, "from": cs, "to": msg["from"], "type": "cpdlc", "packet": packet,
+    }).encode("ascii")
+    req = urllib.request.Request(
+        "https://www.hoppie.nl/acars/system/connect.html",
+        data=body,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            raw = resp.read(500).decode("utf-8", "replace").strip()
+    except Exception:
+        _dcdu_note_error("link")
+        return _dcdu_public()
+    if not raw.lower().startswith("ok"):
+        _dcdu_note_error(raw[5:].strip(" {}")[:80] or "link")
+        return _dcdu_public()
+    with _dcdu_lock:
+        msg["answered"] = word
+        _dcdu["error"] = ""
+        _dcdu["link"] = "ok"
+    return _dcdu_public()
+
+
+def _running_exes() -> dict:
+    found = {}
+    try:
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    except (AttributeError, OSError):
+        return found
+    TH32CS_SNAPPROCESS = 0x00000002
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", ctypes.c_long),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    snap = kernel.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if not snap:
+        return found
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        ok = kernel.Process32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            name = str(entry.szExeFile or "")
+            if name:
+                found[name.lower()] = name
+            ok = kernel.Process32NextW(snap, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(snap)
+    return found
+
+
+def _read_small(path: Path) -> str:
+    try:
+        if not path.is_file() or path.stat().st_size > 400_000:
+            return ""
+        return path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return ""
+
+
+def _first_match(text: str, patterns: tuple) -> str:
+    for pattern in patterns:
+        found = re.search(pattern, text, re.I)
+        if found:
+            return found.group(1).strip()
+    return ""
+
+
+_CS_PATTERNS = (
+    r"<LastCallsign>([A-Za-z0-9]{2,7})</LastCallsign>",
+    r"<Callsign>([A-Za-z0-9]{2,7})</Callsign>",
+    r'"(?:callsign|lastCallsign)"\s*:\s*"([A-Za-z0-9]{2,7})"',
+)
+_HOPPIE_PATTERNS = (
+    r"<HoppieLogonCode>([A-Za-z0-9]{2,32})</HoppieLogonCode>",
+    r"<HoppieCode>([A-Za-z0-9]{2,32})</HoppieCode>",
+    r"<HoppieLogon>([A-Za-z0-9]{2,32})</HoppieLogon>",
+    r'"(?:hoppieLogonCode|hoppieCode|hoppieLogon|logonCode)"\s*:\s*"([A-Za-z0-9]{2,32})"',
+)
+
+
+def _creds_in(paths: tuple) -> tuple:
+    callsign = ""
+    logon = ""
+    for path in paths:
+        text = _read_small(path)
+        if not text:
+            continue
+        if not callsign:
+            callsign = _first_match(text, _CS_PATTERNS)
+        if not logon:
+            logon = _first_match(text, _HOPPIE_PATTERNS)
+        if callsign and logon:
+            break
+    return callsign, logon
+
+
+def _appdata_paths(*parts: str) -> tuple:
+    roots = []
+    for key in ("APPDATA", "LOCALAPPDATA"):
+        base = os.environ.get(key)
+        if base:
+            roots.append(Path(base).joinpath(*parts))
+    return tuple(roots)
+
+
+def _scan_network_clients() -> None:
+    global _dcdu_mode
+    exes = _running_exes()
+    vatsim_app = ""
+    ivao_app = ""
+    for exe, label in (("vpilot.exe", "vPilot"), ("xpilot.exe", "xPilot")):
+        if exe in exes:
+            vatsim_app = label
+            break
+    for exe, label in (("altitude.exe", "Altitude"), ("ivap.exe", "IvAp")):
+        if exe in exes:
+            ivao_app = label
+            break
+    if not vatsim_app and not ivao_app and ("swift.exe" in exes or "swiftguistd.exe" in exes):
+        side, _cs, _code = "", "", ""
+        for path in _appdata_paths("org.swift-project"):
+            text = _read_small(path / "settings.json")
+            found = re.search(r'"network"\s*:\s*"(vatsim|ivao)"', text, re.I)
+            if found:
+                side = found.group(1).lower()
+                break
+        if side == "vatsim":
+            vatsim_app = "swift"
+        elif side == "ivao":
+            ivao_app = "swift"
+    with _client_lock:
+        _clients["vatsim"] = bool(vatsim_app)
+        _clients["ivao"] = bool(ivao_app)
+        _clients["vatsimApp"] = vatsim_app
+        _clients["ivaoApp"] = ivao_app
+        pref = _dcdu_pref if _dcdu_pref in ("vatsim", "ivao") else ""
+        # Manual choice on the DCDU tab wins. Only fill the gap when nothing is set.
+        if pref:
+            _dcdu_mode = pref
+        elif vatsim_app and not ivao_app:
+            _dcdu_mode = "vatsim"
+        elif ivao_app and not vatsim_app:
+            _dcdu_mode = "ivao"
+        elif vatsim_app and ivao_app and _dcdu_mode not in ("vatsim", "ivao"):
+            _dcdu_mode = "vatsim"
+        mode = _dcdu_mode if _dcdu_mode in ("vatsim", "ivao") else ""
+    # Auto-fill Hoppie only when the DCDU tab has no logon yet.
+    with _dcdu_lock:
+        have = bool(_dcdu["callsign"] and _dcdu["logon"])
+    if have or mode not in ("vatsim", "ivao"):
+        return
+    if mode == "vatsim":
+        callsign, logon = _creds_in(_appdata_paths("vPilot", "vPilotConfig.xml") + _appdata_paths("xPilot", "Config.json"))
+    else:
+        callsign, logon = _creds_in(_appdata_paths("Altitude", "settings.json") + _appdata_paths("IVAO", "Altitude", "config.json"))
+    if callsign and logon:
+        cs = "".join(ch for ch in callsign.upper() if ch.isalnum())[:7]
+        code = "".join(ch for ch in logon if ch.isalnum())[:32]
+        if cs and code:
+            _dcdu_set_logon(cs, code)
+
+
+def _net_clients_public() -> dict:
+    mode = _dcdu_network()
+    with _client_lock:
+        vatsim = {"open": bool(_clients["vatsim"]), "app": _clients["vatsimApp"]}
+        ivao = {"open": bool(_clients["ivao"]), "app": _clients["ivaoApp"]}
+        pref = _dcdu_pref
+    dcdu = _dcdu_public()
+    return {
+        "ok": True,
+        "vatsim": vatsim,
+        "ivao": ivao,
+        "dcdu": {
+            "network": mode,
+            "pref": pref if pref in ("vatsim", "ivao") else mode,
+            "logged": bool(dcdu.get("logged")),
+            "link": dcdu.get("link") or "",
+            "callsign": dcdu.get("callsign") or "",
+            "logon": dcdu.get("logon") or "",
+        },
+    }
+
+
+class ClientWatch(threading.Thread):
+    def __init__(self):
+        super().__init__(daemon=True, name="net-clients")
+        self._stop = threading.Event()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                _scan_network_clients()
+            except Exception:
+                pass
+            self._stop.wait(2.0)
+
+
+class DcduPoller(threading.Thread):
+    def __init__(self):
+        super().__init__(daemon=True, name="dcdu-link")
+        self._stop = threading.Event()
+        self._kick = threading.Event()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._kick.set()
+
+    def kick(self) -> None:
+        self._kick.set()
+
+    def run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                _dcdu_poll_once()
+            except Exception:
+                _dcdu_note_error("link")
+            # Hoppie is polled every ~3s (was 10s) so CPDLC feels less delayed.
+            self._kick.wait(3.0)
+            self._kick.clear()
+
+
 def _traffic_now() -> list:
     with _traffic_lock:
         sim = list(_traffic_list)
@@ -287,6 +898,9 @@ _LINK_PANELS = {
     "pfdf": "PFD FO",
     "ndf": "ND FO",
     "efbc": "EFB Captain",
+    "efbf": "EFB FO",
+    "dcdu": "DCDU",
+    "dcduf": "DCDU FO",
 }
 _LINK_ROLES = (("sim", "Sim-PC"), ("captain", "Captain"), ("fo", "FO"))
 _seat_book: dict = {}
@@ -369,6 +983,15 @@ _EFIS_R_POS = {
     "NAV1": ("L:S_FCU_EFIS2_NAV1", 0, 2),
     "NAV2": ("L:S_FCU_EFIS2_NAV2", 0, 2),
     "BARO_MODE": ("L:S_FCU_EFIS2_BARO_MODE", 0, 1),
+}
+# ISIS bezel only. The Pi touch page posts these names; nothing else is accepted.
+_ISIS_PULSE = {
+    "bugs": "L:S_MIP_ISFD_BUGS",
+    "ls": "L:S_MIP_ISFD_LS",
+    "plus": "L:S_MIP_ISFD_PLUS",
+    "minus": "L:S_MIP_ISFD_MINUS",
+    "rst": "L:S_MIP_ISFD_RST",
+    "baro": "L:S_MIP_ISFD_BARO_BUTTON",
 }
 _acp_cmd_q: list[dict[str, Any]] = []
 _acp_cmd_lock = threading.Lock()
@@ -1556,18 +2179,38 @@ class FenixFlightPlanPoller(threading.Thread):
         print("[fp] Fenix flight-plan + panel-state poller started (GraphQL :8083)", flush=True)
         last_key = None
         panel_due = 0.0
+        default_due = 0.0
+        route_due = 0.0
         mcdu_due = 0.0
         while not self._stop.is_set():
+            now_fast = time.time()
+            if now_fast >= panel_due:
+                panel_due = now_fast + 0.2
+                try:
+                    cur = _fenix_gql_ref("control.state.string", timeout=0.35)
+                    with _panel_lock:
+                        if cur is not None:
+                            _panel_state["panelState"] = str(cur)
+                            _panel_state["ts"] = time.time()
+                except Exception:
+                    pass
             try:
-                refs = _fenix_gql_refs(
-                    ["aircraft.fms.origin", "aircraft.fms.destination", "aircraft.fms.route"],
-                    timeout=0.8,
-                )
-                origin = str((refs or {}).get("aircraft.fms.origin") or "").strip().upper()
-                dest = str((refs or {}).get("aircraft.fms.destination") or "").strip().upper()
-                route = str((refs or {}).get("aircraft.fms.route") or "").strip().upper()
-                key = (origin, dest, route)
-                if key != last_key:
+                if time.time() < route_due:
+                    refs = False
+                else:
+                    route_due = time.time() + 1.0
+                    refs = _fenix_gql_refs(
+                        ["aircraft.fms.origin", "aircraft.fms.destination", "aircraft.fms.route"],
+                        timeout=0.8,
+                    )
+                if refs is False:
+                    origin = ""
+                else:
+                    origin = str((refs or {}).get("aircraft.fms.origin") or "").strip().upper()
+                    dest = str((refs or {}).get("aircraft.fms.destination") or "").strip().upper()
+                    route = str((refs or {}).get("aircraft.fms.route") or "").strip().upper()
+                    key = (origin, dest, route)
+                if refs is not False and key != last_key:
                     snap = build_fenix_flightplan(origin, dest, route)
                     with _fp_lock:
                         _fp_state.update(snap)
@@ -1626,17 +2269,13 @@ class FenixFlightPlanPoller(threading.Thread):
                         print("[plan] MCDU", page.get("focus"), page.get("idents"), flush=True)
                 except Exception:
                     pass
-            if now >= panel_due:
-                panel_due = now + 1.0
+            if now >= default_due:
+                default_due = now + 3.0
                 try:
-                    cur = _fenix_gql_ref("control.state.string", timeout=1.2)
-                    default = _fenix_gql_ref("control.state.default", timeout=1.2)
+                    default = _fenix_gql_ref("control.state.default", timeout=0.4)
                     with _panel_lock:
-                        if cur is not None:
-                            _panel_state["panelState"] = str(cur)
                         if default is not None:
                             _panel_state["defaultPanelState"] = str(default)
-                        _panel_state["ts"] = time.time()
                 except Exception:
                     pass
             self._stop.wait(0.08)
@@ -2201,25 +2840,37 @@ def _bleed_from_grpc(msg):
             got["fuelTempL"] = whole(temps.get(2))
             got["fuelTempR"] = whole(temps.get(3))
 
-        def pump_on(n):
+        def pump_mode(n):
+            # 0 off, 1 low pressure, 2 running. Field 2 is the LO indication.
             raw = fuel.get(n)
             block = _pb_fields(raw) if isinstance(raw, (bytes, bytearray)) else None
             if not block:
                 return 0
-            return 1 if block.get(1) == 1 else 0
+            on = block.get(1) == 1
+            lo = block.get(2) == 1
+            if on and lo:
+                return 1
+            if on:
+                return 2
+            return 0
 
-        got["fuelPumpL1"] = pump_on(2)
-        got["fuelPumpL2"] = pump_on(3)
-        got["fuelPumpC1"] = pump_on(4)
-        got["fuelPumpC2"] = pump_on(5)
-        got["fuelPumpR1"] = pump_on(6)
-        got["fuelPumpR2"] = pump_on(7)
+        got["fuelPumpL1"] = pump_mode(2)
+        got["fuelPumpL2"] = pump_mode(3)
+        got["fuelPumpC1"] = pump_mode(4)
+        got["fuelPumpC2"] = pump_mode(5)
+        got["fuelPumpR1"] = pump_mode(6)
+        got["fuelPumpR2"] = pump_mode(7)
+        if tanks is not None:
+            fob_ind = _bleed_finite(tanks.get(6))
+            if fob_ind is not None:
+                got["fuelFobInd"] = int(math.floor(fob_ind / 10.0 + 0.5)) * 10
         xfer = _pb_fields(fuel.get(11)) if isinstance(fuel.get(11), (bytes, bytearray)) else None
         if xfer:
             if xfer.get(3) in (0, 1):
                 got["fuelXferL"] = int(xfer.get(3))
             if xfer.get(4) in (0, 1):
                 got["fuelXferR"] = int(xfer.get(4))
+
     cleaned = {k: v for k, v in got.items() if v is not None}
     return cleaned or None
 
@@ -2288,6 +2939,31 @@ def _fenix_read_ref(name):
     return None
 
 
+def _ensure_simconnect_dll() -> None:
+    """The frozen program loads SimConnect.dll from beside SimConnect.py in its extract folder."""
+    try:
+        import os
+        import shutil
+        from pathlib import Path
+        import SimConnect as sc
+        dest = Path(sc.__file__).resolve().parent / "SimConnect.dll"
+        if dest.is_file() and dest.stat().st_size > 1000:
+            return
+        local = os.environ.get("LOCALAPPDATA") or ""
+        candidates = [
+            Path(local) / "MyOwnA320" / "package" / "tools" / "server" / "SimConnect.dll" if local else None,
+            Path(r"C:\MSFS 2024 SDK\SimConnect SDK\lib\SimConnect.dll"),
+            Path(r"C:\MSFS SDK\SimConnect SDK\lib\SimConnect.dll"),
+        ]
+        src = next((p for p in candidates if p is not None and p.is_file()), None)
+        if src is None:
+            return
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dest)
+    except Exception:
+        pass
+
+
 class SimConnectStreamer(threading.Thread):
     """Background SimConnect reader @ ~40 Hz with auto-reconnect."""
 
@@ -2313,6 +2989,7 @@ class SimConnectStreamer(threading.Thread):
                 time.sleep(2.0)
 
     def _loop(self):
+        _ensure_simconnect_dll()
         try:
             from SimConnect import SimConnect, AircraftRequests
         except Exception as e:
@@ -2418,7 +3095,7 @@ class SimConnectStreamer(threading.Thread):
             "ENG_OIL_TEMPERATURE:1", "ENG_OIL_TEMPERATURE:2",
             "GENERAL_ENG_FUEL_USED_SINCE_START:1", "GENERAL_ENG_FUEL_USED_SINCE_START:2",
             "TURB_ENG_VIBRATION:1", "TURB_ENG_VIBRATION:2",
-            "TOTAL_WEIGHT", "AMBIENT_TEMPERATURE", "TOTAL_AIR_TEMPERATURE",
+            "TOTAL_WEIGHT", "AMBIENT_TEMPERATURE", "TOTAL_AIR_TEMPERATURE", "ZULU_TIME",
             # additive Lower ECAM SD: press / flight controls / gear / fuel temp
             "PRESSURIZATION_CABIN_ALTITUDE", "PRESSURIZATION_PRESSURE_DIFFERENTIAL",
             "PRESSURIZATION_CABIN_ALTITUDE_RATE",
@@ -2469,9 +3146,12 @@ class SimConnectStreamer(threading.Thread):
                     ("L:N_FCU_ALTITUDE", b"L:N_FCU_ALTITUDE", b"Number"),
                     ("L:I_FCU_ALT_MANAGED", b"L:I_FCU_ALT_MANAGED", b"Number"),
                     ("L:N_FCU_VERTICAL_SPEED", b"L:N_FCU_VERTICAL_SPEED", b"Number"),
+                    ("L:N_FCU_VS", b"L:N_FCU_VS", b"Number"),
+                    ("L:S_FCU_VERTICAL_SPEED", b"L:S_FCU_VERTICAL_SPEED", b"Number"),
                     ("L:S_FCU_EFIS1_ND_MODE", b"L:S_FCU_EFIS1_ND_MODE", b"Number"),
                     ("L:S_FCU_EFIS1_ND_ZOOM", b"L:S_FCU_EFIS1_ND_ZOOM", b"Number"),
                     ("L:N_FCU_EFIS1_BARO_HPA", b"L:N_FCU_EFIS1_BARO_HPA", b"Number"),
+                    ("L:N_FCU_EFIS1_BARO_STD", b"L:N_FCU_EFIS1_BARO_STD", b"Number"),
                     ("L:S_FCU_EFIS1_BARO_STD", b"L:S_FCU_EFIS1_BARO_STD", b"Number"),
                     ("L:S_FCU_EFIS1_BARO_MODE", b"L:S_FCU_EFIS1_BARO_MODE", b"Number"),
                     ("L:I_FCU_AP1", b"L:I_FCU_AP1", b"Number"),
@@ -2512,7 +3192,9 @@ class SimConnectStreamer(threading.Thread):
                     "L:S_DISPLAY_EIS_DMC", "L:S_DISPLAY_ECAM_ND_XFR",
                     "L:S_FCU_EFIS2_ND_MODE", "L:S_FCU_EFIS2_ND_ZOOM",
                     "L:S_FCU_EFIS2_BARO_MODE", "L:S_FCU_EFIS2_NAV1", "L:S_FCU_EFIS2_NAV2",
-                    "L:N_FCU_EFIS2_BARO_HPA", "L:N_FCU_EFIS2_BARO_INHG", "L:N_FCU_EFIS2_BARO_STD",
+                    "L:N_FCU_EFIS2_BARO_HPA", "L:N_FCU_EFIS2_BARO_INHG",
+                    "L:S_FCU_EFIS2_BARO_STD", "L:N_FCU_EFIS2_BARO_STD",
+                    "L:I_FCU_EFIS1_LS", "L:S_FCU_EFIS1_LS",
                     "L:I_FCU_EFIS2_FD", "L:I_FCU_EFIS2_LS",
                     "L:I_FCU_EFIS2_CSTR", "L:I_FCU_EFIS2_WPT", "L:I_FCU_EFIS2_VORD",
                     "L:I_FCU_EFIS2_NDB", "L:I_FCU_EFIS2_ARPT",
@@ -2637,11 +3319,16 @@ class SimConnectStreamer(threading.Thread):
                     "L:S_FCU_HEADING_PUSH", "L:S_FCU_HEADING_PULL",
                     "L:I_FCU_AP1", "L:I_FCU_AP2", "L:I_FCU_EFIS1_FD",
                     "L:N_FCU_SPEED", "L:N_FCU_ALTITUDE", "L:N_FCU_VERTICAL_SPEED",
+                    "L:N_FCU_VS", "L:S_FCU_VERTICAL_SPEED",
                     # additive: IRS/ATT must poll fast — main LVar rotation was stuck at 0
                     "L:S_OH_NAV_IR1_MODE", "L:S_OH_NAV_IR2_MODE", "L:S_OH_NAV_IR3_MODE",
                     "L:I_OH_NAV_IR1_ALIGN", "L:I_OH_NAV_IR2_ALIGN", "L:I_OH_NAV_IR3_ALIGN",
                     "L:B_ADIRS_IR1_ALIGNED", "L:B_ADIRS_IR2_ALIGNED", "L:B_ADIRS_IR3_ALIGNED",
                     "L:B_ADIRS_ALIGNED", "L:B_EIS_ATT_VALID", "L:B_EIS_HDG_VALID",
+                    # BAT 1/2 must not wait on the mid rotation — ELEC was lagging the switch.
+                    "L:S_OH_ELEC_BAT1", "L:S_OH_ELEC_BAT2",
+                    "L:N_ELEC_VOLT_BAT_1", "L:N_ELEC_VOLT_BAT_2",
+                    "L:N_ELEC_AMP_BAT_1", "L:N_ELEC_AMP_BAT_2",
                     # additive ISIS/ISFD hot — Fenix Cockpit_Behavior.xml names (poll first)
                     "L:N_DISPLAY_BRIGHTNESS_STANDBY", "L:N_MIP_ISFD_BARO_HPA", "L:E_MIP_ISFD_BARO",
                     "L:B_MIP_ISFD_BARO_STD", "L:S_MIP_ISFD_BARO_BUTTON",
@@ -2810,6 +3497,10 @@ class SimConnectStreamer(threading.Thread):
                 att_defs = (
                     ("PLANE_PITCH_DEGREES", b"PLANE PITCH DEGREES", b"Radians"),
                     ("PLANE_BANK_DEGREES", b"PLANE BANK DEGREES", b"Radians"),
+                    ("AUTOPILOT_FLIGHT_DIRECTOR_PITCH", b"AUTOPILOT FLIGHT DIRECTOR PITCH", b"Degrees"),
+                    ("AUTOPILOT_FLIGHT_DIRECTOR_BANK", b"AUTOPILOT FLIGHT DIRECTOR BANK", b"Degrees"),
+                    ("RUDDER_PEDAL_POSITION", b"RUDDER PEDAL POSITION", b"Position"),
+                    ("RUDDER_POSITION", b"RUDDER POSITION", b"Position"),
                     ("AIRSPEED_INDICATED", b"AIRSPEED INDICATED", b"Knots"),
                     ("INDICATED_ALTITUDE", b"INDICATED ALTITUDE", b"Feet"),
                     ("VERTICAL_SPEED", b"VERTICAL SPEED", b"feet/minute"),
@@ -2881,6 +3572,7 @@ class SimConnectStreamer(threading.Thread):
                 print("[live] attitude stream on (sim frame)", flush=True)
                 mid_names = list(dict.fromkeys((
                     "L:N_FCU_SPEED", "L:N_FCU_HEADING", "L:N_FCU_ALTITUDE", "L:N_FCU_VERTICAL_SPEED",
+                    "L:N_FCU_VS", "L:S_FCU_VERTICAL_SPEED",
                     "L:I_FCU_AP1", "L:I_FCU_ATHR",
                     "L:I_FCU_SPEED_MANAGED", "L:I_FCU_HEADING_MANAGED", "L:I_FCU_ALT_MANAGED",
                     "L:I_FCU_EFIS1_FD", "L:I_FCU_EFIS1_WXR", "L:I_ND_WXR",
@@ -2918,6 +3610,7 @@ class SimConnectStreamer(threading.Thread):
                         for _bn in (
                             "L:S_ECAM_CLR_LEFT", "L:S_ECAM_CLR_RIGHT", "L:S_ECAM_CLR",
                             "L:S_ECAM_RCL", "L:S_ECAM_TO",
+                            "L:S_OH_ELEC_BAT1", "L:S_OH_ELEC_BAT2",
                         ):
                             _br = lv2.get(_bn)
                             if _br is None:
@@ -3046,13 +3739,35 @@ class SimConnectStreamer(threading.Thread):
                         cached["hdgManaged"] = float(_lvf["L:I_FCU_HEADING_MANAGED"]) > 0.5
                     if _lvf.get("L:B_FCU_HEADING_DASHED") is not None:
                         cached["hdgDashed"] = float(_lvf["L:B_FCU_HEADING_DASHED"]) > 0.5
+                    # BAT switches every micro tick — ELEC must follow the OH panel at once.
+                    if _lvf.get("L:S_OH_ELEC_BAT1") is not None:
+                        cached["bat1"] = float(_lvf["L:S_OH_ELEC_BAT1"]) > 0.5
+                    if _lvf.get("L:S_OH_ELEC_BAT2") is not None:
+                        cached["bat2"] = float(_lvf["L:S_OH_ELEC_BAT2"]) > 0.5
+                    for _bk, _src in (
+                        ("bat1V", "L:N_ELEC_VOLT_BAT_1"),
+                        ("bat2V", "L:N_ELEC_VOLT_BAT_2"),
+                        ("bat1A", "L:N_ELEC_AMP_BAT_1"),
+                        ("bat2A", "L:N_ELEC_AMP_BAT_2"),
+                    ):
+                        if _lvf.get(_src) is not None:
+                            try:
+                                cached[_bk] = float(_lvf[_src])
+                            except (TypeError, ValueError):
+                                pass
                     _fa = _lvf.get("L:N_FCU_ALTITUDE")
                     if _fa is not None:
                         _fa = float(_fa)
                         # Fenix window is FL-style (100 → 10000 ft) when the raw value is ≤ 450
                         cached["fcuAlt"] = _fa * 100.0 if 0 < _fa <= 450.0 else _fa
-                    if _lvf.get("L:N_FCU_VERTICAL_SPEED") is not None:
-                        cached["fcuVs"] = float(_lvf["L:N_FCU_VERTICAL_SPEED"])
+                    if _lvf.get("L:N_FCU_VERTICAL_SPEED") is not None or _lvf.get("L:N_FCU_VS") is not None:
+                        cached["fcuVs"] = self._pick_fcu_vs(
+                            _lvf.get("L:N_FCU_VERTICAL_SPEED"),
+                            _lvf.get("L:N_FCU_VS"),
+                            _lvf.get("L:S_FCU_VERTICAL_SPEED"),
+                        )
+                    if _lvf.get("L:S_FCU_VERTICAL_SPEED") is not None:
+                        cached["vsMode"] = float(_lvf["L:S_FCU_VERTICAL_SPEED"])
                     if _lvf.get("L:I_FCU_ALT_MANAGED") is not None:
                         cached["altManaged"] = float(_lvf["L:I_FCU_ALT_MANAGED"]) > 0.5
                     _fs = _lvf.get("L:N_FCU_SPEED")
@@ -3088,9 +3803,41 @@ class SimConnectStreamer(threading.Thread):
                         _ps_now = str(cached.get("panelState") or "")
                         if _panel_state_is_cold(_ps_now) and _a1 < 0.5 and _a2 < 0.5 and _a3 < 0.5:
                             self._irs_cold_latch = False
+                        _powered_irs = bool(
+                            cached.get("acLive") or cached.get("duPowered")
+                            or cached.get("extOnLamp") or cached.get("extPwr")
+                        )
+                        if _aln or (
+                            _panel_state_is_cold(_ps_now)
+                            and getattr(self, "_irs_cold_latch", False)
+                            and _powered_irs
+                            and (_a1 >= 0.5 or _a2 >= 0.5 or _a3 >= 0.5)
+                            and not _aln
+                        ):
+                            # Align lamps are a new flight. Cold and Dark in the EFB name is not.
+                            self._irs_cold_latch = False
                         if _panel_state_is_cold(_ps_now) and getattr(self, "_irs_cold_latch", False):
                             _ir_on = False
                             _a1 = _a2 = _a3 = 0.0
+                        if _panel_state_is_irs_ready(_ps_now):
+                            # EFB Ready is already aligned. Do not wait for the IR LVars.
+                            _aln = False
+                            _ir_on = True
+                            if _a1 < 0.5:
+                                _a1 = 1.0
+                            if _a2 < 0.5:
+                                _a2 = 1.0
+                            if _a3 < 0.5:
+                                _a3 = 1.0
+                            cached["ir1Aligning"] = False
+                            cached["ir2Aligning"] = False
+                            cached["ir3Aligning"] = False
+                            cached["ir1Aligned"] = True
+                            cached["ir2Aligned"] = True
+                            cached["ir3Aligned"] = True
+                            cached["adirsAligned"] = True
+                            cached["attValid"] = True
+                            cached["hdgValid"] = True
                         cached["adirs1"] = _a1
                         cached["adirs2"] = _a2
                         cached["adirs3"] = _a3
@@ -3119,7 +3866,17 @@ class SimConnectStreamer(threading.Thread):
                             or float(lv.get("L:B_EWD_ON") or 0) > 0.5
                         )
                         # Cold & Dark wins over a leftover N1 around 18. A running APU keeps the glass on.
-                        _ext_live = bool(cached.get("extOnLamp") or cached.get("extL") or cached.get("extPwrPb"))
+                        # EFB "Ready" does not keep the glass on after Fenix has removed the power.
+                        _ext_btn = self._ext_button_on()
+                        if _ext_btn:
+                            cached["extOnLamp"] = True
+                            cached["extPwrPb"] = True
+                            cached["extPwr"] = True
+                            cached["extL"] = True
+                        _ext_live = bool(
+                            _ext_btn
+                            or cached.get("extOnLamp") or cached.get("extL") or cached.get("extPwrPb")
+                        )
                         _apu_n = float(lv.get("L:A320_Sound:APU_N1") or cached.get("apuN") or 0)
                         if 0 < _apu_n <= 1.5:
                             _apu_n *= 100.0
@@ -3127,27 +3884,39 @@ class SimConnectStreamer(threading.Thread):
                             _apu_n >= 95.0
                             or float(lv.get("L:I_OH_ELEC_APU_START_U") or 0) > 0.5
                         )
-                        if _panel_state_is_cold(_ps) and not _ext_live and not _eng and not _apu_up:
-                            cached["acLive"] = False
-                            cached["coldDark"] = True
-                            cached["fenixDuOn"] = False
-                            cached["duPowered"] = False
-                            cached["panelIrsReady"] = False
-                            cached["gen1"] = False
-                            cached["gen2"] = False
-                            cached["apuGen"] = False
-                        elif _du_lit or _eng or _gen or _apu_up:
+                        _src = bool(_ext_live or _eng or _apu_up or _du_lit)
+                        _ready_now = _panel_state_is_irs_ready(_ps)
+                        if not hasattr(self, "_ready_was"):
+                            self._ready_was = _ready_now
+                            self._ready_pwr_t = 0.0
+                        elif _ready_now and not self._ready_was:
+                            self._ready_pwr_t = time.time()
+                        self._ready_was = _ready_now
+                        _grace = bool(
+                            _ready_now
+                            and self._ready_pwr_t
+                            and (time.time() - float(self._ready_pwr_t)) < 2.5
+                        )
+                        if _src or _grace:
                             cached["acLive"] = True
                             cached["coldDark"] = False
                             cached["fenixDuOn"] = True
                             cached["duPowered"] = True
+                        else:
+                            cached["acLive"] = False
+                            cached["coldDark"] = True
+                            cached["fenixDuOn"] = False
+                            cached["duPowered"] = False
+                            cached["gen1"] = False
+                            cached["gen2"] = False
+                            cached["apuGen"] = False
+                            if _panel_state_is_cold(_ps):
+                                cached["panelIrsReady"] = False
                         # EFB name "Ready" is not an IRS align. ATT stays invalid until the align bits say so.
                         if _aln:
                             cached["attValid"] = False
                             cached["hdgValid"] = False
-                        if "L:S_FCU_EFIS1_BARO_STD" in lv:
-                            cached["std"] = float(lv["L:S_FCU_EFIS1_BARO_STD"]) > 0.5
-                        elif "L:N_FCU_EFIS1_BARO_STD" in lv:
+                        if lv.get("L:N_FCU_EFIS1_BARO_STD") is not None:
                             cached["std"] = float(lv["L:N_FCU_EFIS1_BARO_STD"]) > 0.5
                         # FCU HDG every micro tick (incl. 000°)
                         if "L:N_FCU_HEADING" in lv and lv["L:N_FCU_HEADING"] is not None:
@@ -3249,10 +4018,7 @@ class SimConnectStreamer(threading.Thread):
                         _lv_ef.get("L:I_ND_WXR") is not None and float(_lv_ef.get("L:I_ND_WXR") or 0) > 0.5
                     )
                 cached["terrOnNd"] = self._compute_terr_on_nd(None)
-                if _lv_ef.get("L:I_FCU_EFIS1_LS") is not None:
-                    cached["ls"] = float(_lv_ef["L:I_FCU_EFIS1_LS"]) > 0.5
-                elif _lv_ef.get("L:S_FCU_EFIS1_LS") is not None:
-                    cached["ls"] = float(_lv_ef["L:S_FCU_EFIS1_LS"]) >= 1.0
+                cached["ls"] = self._captain_ls()
                 cached["ndNav1"] = self._navaid_mode(1, None)
                 cached["ndNav2"] = self._navaid_mode(2, None)
                 # TCAS / XPDR every tick (was stuck at 0 — LVar never in ultra worker)
@@ -3295,9 +4061,14 @@ class SimConnectStreamer(threading.Thread):
                 _b_nd = self._du_bright("L:A_DISPLAY_BRIGHTNESS_CI_OUTER", "L:N_DISPLAY_BRIGHTNESS_CI")
                 if _b_nd is None:
                     _b_nd = self._du_bright("L:A_DISPLAY_BRIGHTNESS_CI", "L:N_DISPLAY_BRIGHTNESS_CI")
+                _b_nd_fo = self._du_bright("L:A_DISPLAY_BRIGHTNESS_FI_OUTER", "L:N_DISPLAY_BRIGHTNESS_FI")
+                if _b_nd_fo is None:
+                    _b_nd_fo = self._du_bright("L:A_DISPLAY_BRIGHTNESS_FI", "L:N_DISPLAY_BRIGHTNESS_FI")
                 for _bk, _bv in (
                     ("pfdBright", self._du_bright("L:A_DISPLAY_BRIGHTNESS_CO", "L:N_DISPLAY_BRIGHTNESS_CO")),
                     ("ndBright", _b_nd),
+                    ("pfdBrightFo", self._du_bright("L:A_DISPLAY_BRIGHTNESS_FO", "L:N_DISPLAY_BRIGHTNESS_FO")),
+                    ("ndBrightFo", _b_nd_fo),
                     ("ecamBrightU", self._du_bright("L:A_DISPLAY_BRIGHTNESS_ECAM_U", "L:N_DISPLAY_BRIGHTNESS_ECAM_U")),
                     ("ecamBrightL", self._du_bright("L:A_DISPLAY_BRIGHTNESS_ECAM_L", "L:N_DISPLAY_BRIGHTNESS_ECAM_L")),
                 ):
@@ -3414,6 +4185,8 @@ class SimConnectStreamer(threading.Thread):
                             "_srvTs": now,
                             "ias": data.get("ias"), "alt": data.get("alt"), "vs": data.get("vs"),
                             "hdg": data.get("hdg"), "pitch": data.get("pitch"), "bank": data.get("bank"),
+                            "fdPitch": data.get("fdPitch"), "fdBank": data.get("fdBank"),
+                            "rud": data.get("rud"), "rudderPedal": data.get("rudderPedal"),
                             "track": data.get("track"),
                             "lat": data.get("lat"), "lon": data.get("lon"),
                             "traffic": _traffic_now(),
@@ -3447,6 +4220,7 @@ class SimConnectStreamer(threading.Thread):
                             "vsSpd": data.get("vsSpd"), "vgreen": data.get("vgreen"),
                             "fcuSpd": data.get("fcuSpd"), "fcuHdg": data.get("fcuHdg"),
                             "fcuAlt": data.get("fcuAlt"), "fcuVs": data.get("fcuVs"),
+                            "vsMode": data.get("vsMode"),
                             "fd": data.get("fd"), "ap1": data.get("ap1"), "ap2": data.get("ap2"),
                             "athr": data.get("athr"),
                             "ndMode": data.get("ndMode"), "ndRange": data.get("ndRange"),
@@ -3625,6 +4399,8 @@ class SimConnectStreamer(threading.Thread):
                         "data": {
                             "ias": data.get("ias"), "alt": data.get("alt"), "vs": data.get("vs"),
                             "hdg": data.get("hdg"), "pitch": data.get("pitch"), "bank": data.get("bank"),
+                            "fdPitch": data.get("fdPitch"), "fdBank": data.get("fdBank"),
+                            "rud": data.get("rud"), "rudderPedal": data.get("rudderPedal"),
                             "track": data.get("track"),
                             "lat": data.get("lat"), "lon": data.get("lon"),
                             "traffic": _traffic_now(),
@@ -3646,6 +4422,7 @@ class SimConnectStreamer(threading.Thread):
                             "fcuHdg": data.get("fcuHdg"),
                             "fcuSpd": data.get("fcuSpd"), "spdManaged": data.get("spdManaged"),
                             "fcuAlt": data.get("fcuAlt"), "fcuVs": data.get("fcuVs"),
+                            "vsMode": data.get("vsMode"),
                             "thrLim": data.get("thrLim"), "ewdLimitMode": data.get("ewdLimitMode"),
                             "tla1": data.get("tla1"), "tla2": data.get("tla2"),
                             "rev1": data.get("rev1"), "rev2": data.get("rev2"),
@@ -3654,6 +4431,7 @@ class SimConnectStreamer(threading.Thread):
                             "hasLoc": data.get("hasLoc"), "hasGs": data.get("hasGs"),
                             "locDev": data.get("locDev"), "gsDev": data.get("gsDev"),
                             "pfdBright": data.get("pfdBright"), "ndBright": data.get("ndBright"),
+                            "pfdBrightFo": data.get("pfdBrightFo"), "ndBrightFo": data.get("ndBrightFo"),
                             "ecamBrightU": data.get("ecamBrightU"), "ecamBrightL": data.get("ecamBrightL"),
                             "fenixDuOn": data.get("fenixDuOn"), "extPwr": data.get("extPwr"),
                             "extPwrPb": data.get("extPwrPb"), "acLive": data.get("acLive"),
@@ -3665,7 +4443,12 @@ class SimConnectStreamer(threading.Thread):
                             "tatValid": data.get("tatValid"),
                             "satC": data.get("satC"), "tatC": data.get("tatC"),
                             "attValid": data.get("attValid"), "hdgValid": data.get("hdgValid"),
+                            "isisAtt": data.get("isisAtt"),
+                            "gpsPrimary": data.get("gpsPrimary"),
                             "adirsAligned": data.get("adirsAligned"),
+                            "ir1Aligning": data.get("ir1Aligning"),
+                            "ir2Aligning": data.get("ir2Aligning"),
+                            "ir3Aligning": data.get("ir3Aligning"),
                             "adirs1": data.get("adirs1"), "adirs2": data.get("adirs2"), "adirs3": data.get("adirs3"),
                             "altManaged": data.get("altManaged"),
                             "hdgManaged": data.get("hdgManaged"), "hdgDashed": data.get("hdgDashed"),
@@ -3709,6 +4492,8 @@ class SimConnectStreamer(threading.Thread):
                             "fuelPumpC1": data.get("fuelPumpC1"), "fuelPumpC2": data.get("fuelPumpC2"),
                             "fuelPumpR1": data.get("fuelPumpR1"), "fuelPumpR2": data.get("fuelPumpR2"),
                             "fuelXferL": data.get("fuelXferL"), "fuelXferR": data.get("fuelXferR"),
+                            "fuelFobInd": data.get("fuelFobInd"),
+                            "zuluSec": data.get("zuluSec"),
                             "condCab1": data.get("condCab1"), "condCab2": data.get("condCab2"), "condCab3": data.get("condCab3"),
                             "condDuct1": data.get("condDuct1"), "condDuct2": data.get("condDuct2"), "condDuct3": data.get("condDuct3"),
                             "condVlv1": data.get("condVlv1"), "condVlv2": data.get("condVlv2"), "condVlv3": data.get("condVlv3"),
@@ -3848,7 +4633,7 @@ class SimConnectStreamer(threading.Thread):
                     ewd_sig = _ewd_side(data.get("ewdLeft")) + "#" + _ewd_side(data.get("ewdRight"))
                     self._last_ewd_sig = ewd_sig
                     payload = json.dumps(micro, separators=(",", ":")).encode("utf-8")
-                self._broadcast_raw(payload)
+                self._broadcast_raw(payload, self._isis_frame(data, hz, ac, now))
                 data.pop("navNear", None)
                 data.pop("wxrCells", None)
                 elapsed = time.perf_counter() - loop_t0
@@ -3918,6 +4703,7 @@ class SimConnectStreamer(threading.Thread):
             "L:N_MISC_PERF_TO_V1", "L:N_MISC_PERF_TO_VR", "L:N_MISC_PERF_TO_V2",
             "L:N_EIS_VLS", "L:N_EIS_VMAX", "L:N_EIS_VF", "L:N_EIS_VS", "L:N_EIS_VGREEN",
             "L:N_DISPLAY_BRIGHTNESS_CO", "L:N_DISPLAY_BRIGHTNESS_CI",
+            "L:N_DISPLAY_BRIGHTNESS_FO", "L:N_DISPLAY_BRIGHTNESS_FI",
             "L:N_DISPLAY_BRIGHTNESS_ECAM_U", "L:N_DISPLAY_BRIGHTNESS_ECAM_L",
             "L:N_BRIGHTNESS_ANNUNCIATORS",
             "L:I_ECAM_ENGINE", "L:I_ECAM_ELEC", "L:I_ECAM_APU", "L:I_ECAM_DOOR",
@@ -4089,6 +4875,37 @@ class SimConnectStreamer(threading.Thread):
             return 1
         return 0
 
+    def _captain_ls(self) -> bool:
+        """Captain LS follows the lit EFIS lamp. The click counter must not invert it."""
+        cache = getattr(self, "_lv_cache", {}) or {}
+        lamp = cache.get("L:I_FCU_EFIS1_LS")
+        if lamp is not None:
+            try:
+                return float(lamp) > 0.5
+            except (TypeError, ValueError):
+                pass
+        return bool(getattr(self, "_ls_latched", False))
+
+    def _pick_fcu_vs(self, primary, extra=None, mode=None) -> float:
+        """Fenix selected vertical speed. N_FCU_VS wins when the long name stays 0."""
+        best = 0.0
+        for raw in (extra, primary):
+            try:
+                v = float(raw or 0)
+            except (TypeError, ValueError):
+                continue
+            if abs(v) > abs(best):
+                best = v
+        try:
+            mv = float(mode or 0)
+        except (TypeError, ValueError):
+            mv = 0.0
+        if abs(mv) > 60.0 and abs(mv) > abs(best):
+            best = mv
+        if 0.5 < abs(best) <= 60.0:
+            best *= 100.0
+        return best
+
     def _press_latch(self, slot: str, counter: str, lamp: str, start_on: bool = False) -> bool:
         """Fenix pushbutton. The I_ lamp wins once it has been seen on. Otherwise each S_ click flips."""
         cache = getattr(self, "_lv_cache", {}) or {}
@@ -4121,23 +4938,30 @@ class SimConnectStreamer(threading.Thread):
         return bool(state["on"])
 
     def _compute_terr_on_nd(self, lvars=None):
-        """Captain TERR ON ND. The Fenix lamp stays at 0, so the click is one step opposite the button."""
-        raw = self._press_latch(
-            "_terr_latch",
-            "L:S_MIP_GPWS_TERRAIN_ON_ND_CAPT",
+        """TERR ON ND follows the Fenix lamp. The S_ value is a click counter and stays high when TERR is off."""
+        cache = getattr(self, "_lv_cache", {}) or {}
+        lamps = (
             "L:I_MIP_GPWS_TERRAIN_ON_ND_CAPT",
-            True,
-        ) or self._press_latch(
-            "_terr_fcu_latch",
-            "L:S_FCU_EFIS1_TERR",
+            "L:B_MIP_GPWS_TERRAIN_ON_ND_CAPT",
             "L:I_FCU_EFIS1_TERR",
-            True,
+            "L:A_FCU_EFIS1_TERR",
+            "L:I_ND_TERR",
+            "L:B_ND_TERR",
+            "L:A32NX_EFIS_TERR_L_ACTIVE",
+            "L:A32NX_EFIS_TERR_R_ACTIVE",
+            "L:A32NX_EFIS_TERR_1_ACTIVE",
+            "L:BTN_TERRONND_L_ACTIVE",
         )
-        for slot in ("_terr_latch", "_terr_fcu_latch"):
-            state = getattr(self, slot, None)
-            if isinstance(state, dict) and state.get("i_seen"):
-                return bool(raw)
-        return not raw
+        for name in lamps:
+            raw = cache.get(name)
+            if raw is None:
+                continue
+            try:
+                if float(raw) > 0.5:
+                    return True
+            except (TypeError, ValueError):
+                continue
+        return False
 
     def _compute_ta_only(self, lvars, data=None):
         """Fenix ND TA ONLY: XPDR TA, or TA/RA with RA inhibit (<1000 ft / on ground)."""
@@ -4187,9 +5011,18 @@ class SimConnectStreamer(threading.Thread):
 
         turned = _norm(knob)
         lit = _norm(emissive)
-        if turned is not None and (turned > 0.02 or lit is None):
+        if not hasattr(self, "_bright_seen"):
+            self._bright_seen = set()
+        # A knob that was never moved often sits at 0 and would paint the DU black.
+        if lit is not None and lit > 0.02:
+            self._bright_seen.add(knob)
+            return lit
+        if turned is not None and turned > 0.02:
+            self._bright_seen.add(knob)
             return turned
-        return lit
+        if knob in self._bright_seen and turned is not None:
+            return turned
+        return None
 
     def _lv(self, lvars, name, default=0.0):
         # Cache-only in hot path — never call Request.value here (blocks 50–200ms)
@@ -4197,6 +5030,59 @@ class SimConnectStreamer(threading.Thread):
         if cache is not None and name in cache:
             return cache[name]
         return default
+
+    def _flag_in(self, src, name):
+        if not isinstance(src, dict) or name not in src or src.get(name) is None:
+            return False, False
+        try:
+            return True, float(src.get(name) or 0) > 0.5
+        except (TypeError, ValueError):
+            return True, False
+
+    def _msfs_flag(self, *names) -> bool:
+        """True when any cached SimVar name is on. GPU is stored under both spellings."""
+        aqp = getattr(self, "_aq_cache", None) or {}
+        lv = getattr(self, "_lv_cache", None) or {}
+        for name in names:
+            for src in (aqp, lv):
+                known, val = self._flag_in(src, name)
+                if known and val:
+                    return True
+        return False
+
+    def _ext_button_on(self) -> bool:
+        """Blue EXT ON. Green AVAIL alone stays dark.
+
+        The ON-lamp LVar is often 0 while the overhead button is in.
+        The GPU itself arrives as EXTERNAL_POWER_ON. AVAIL out plus that
+        GPU is the blue ON state.
+        """
+        aqp = getattr(self, "_aq_cache", None) or {}
+        lv = getattr(self, "_lv_cache", None) or {}
+
+        def pick(name):
+            known, val = self._flag_in(aqp, name)
+            if known:
+                return True, val
+            return self._flag_in(lv, name)
+
+        _lk, ext_l = pick("L:I_OH_ELEC_EXT_PWR_L")
+        _ok, ext_on_alt = pick("L:I_OH_ELEC_EXT_PWR_ON")
+        u_known, ext_u = pick("L:I_OH_ELEC_EXT_PWR_U")
+        sw = False
+        for src in (aqp, lv):
+            if "L:S_OH_ELEC_EXT_PWR" in src and src.get("L:S_OH_ELEC_EXT_PWR") is not None:
+                try:
+                    raw = float(src.get("L:S_OH_ELEC_EXT_PWR") or 0)
+                    sw = 0.5 < raw < 1.5
+                except (TypeError, ValueError):
+                    sw = False
+                break
+        gpu = self._msfs_flag("EXTERNAL_POWER_ON", "EXTERNAL POWER ON")
+        # Green AVAIL (upper lamp) stays dark. GPU on with that lamp out, or with
+        # the lamp missing, is the blue ON state. The ON-lamp LVar often never arrives.
+        gpu_btn = bool(gpu and not (u_known and ext_u))
+        return bool(ext_l or ext_on_alt or sw or gpu_btn)
 
     _FENIX_DH_KEYS = (
         "L:A32NX_FM1_DECISION_HEIGHT", "L:A32NX_FM2_DECISION_HEIGHT",
@@ -4413,8 +5299,12 @@ class SimConnectStreamer(threading.Thread):
         ext_on_alt = self._lv(lvars, "L:I_OH_ELEC_EXT_PWR_ON") > 0.5
         ext_avail_alt = self._lv(lvars, "L:I_OH_ELEC_EXT_PWR_AVAIL") > 0.5
         # MSFS world GPU via dedicated Requests (not in AircraftRequests)
-        msfs_ext_on = self._lv(lvars, "EXTERNAL POWER ON") > 0.5
-        msfs_ext_avail = self._lv(lvars, "EXTERNAL POWER AVAILABLE") > 0.5
+        msfs_ext_on = self._lv(lvars, "EXTERNAL POWER ON") > 0.5 or self._msfs_flag(
+            "EXTERNAL_POWER_ON", "EXTERNAL POWER ON"
+        )
+        msfs_ext_avail = self._lv(lvars, "EXTERNAL POWER AVAILABLE") > 0.5 or self._msfs_flag(
+            "EXTERNAL_POWER_AVAILABLE", "EXTERNAL POWER AVAILABLE"
+        )
         fenix_on = bool(ext_sw or ext_l or ext_on_alt)          # lower/ON
         fenix_avail = bool((ext_u or ext_avail_alt) and not fenix_on)  # upper/AVAIL
         # Tentative — finalized after volts / DU flags (below)
@@ -4513,8 +5403,8 @@ class SimConnectStreamer(threading.Thread):
         avail_only = bool((ext_u or ext_avail_alt or msfs_ext_avail) and not fenix_on_lamp and not ext_sw_clean)
         # Cockpit truth is the ON lamp. MSFS EXTERNAL POWER ON stays 1 while the
         # overhead button is only AVAIL (upper lamp). That must not keep the DUs lit.
-        fenix_on_evidenced = bool(ext_sw_clean or ext_on_alt or ext_l)
-        if ext_l or ext_on_alt or ext_sw_clean:
+        fenix_on_evidenced = bool(ext_sw_clean or ext_on_alt or ext_l or self._ext_button_on())
+        if ext_l or ext_on_alt or ext_sw_clean or fenix_on_evidenced:
             avail_only = False
         if avail_only or not fenix_on_evidenced:
             ext_on_raw = False
@@ -4637,7 +5527,11 @@ class SimConnectStreamer(threading.Thread):
         fcu_spd = self._lv(lvars, "L:N_FCU_SPEED")
         fcu_hdg = self._lv(lvars, "L:N_FCU_HEADING")
         fcu_alt_raw = self._lv(lvars, "L:N_FCU_ALTITUDE")
-        fcu_vs = self._lv(lvars, "L:N_FCU_VERTICAL_SPEED")
+        fcu_vs = self._pick_fcu_vs(
+            self._lv(lvars, "L:N_FCU_VERTICAL_SPEED"),
+            self._lv(lvars, "L:N_FCU_VS"),
+            self._lv(lvars, "L:S_FCU_VERTICAL_SPEED"),
+        )
         # FCU alt display is FL-style (100 → 10000 ft) when ≤ 450
         fcu_alt = fcu_alt_raw * 100.0 if 0 < fcu_alt_raw <= 450 else fcu_alt_raw
         if not hasattr(self, "_last_nd_mode"):
@@ -4658,14 +5552,11 @@ class SimConnectStreamer(threading.Thread):
         nd_zoom = self._last_nd_zoom
         nd_ranges = (10, 20, 40, 80, 160, 320)
         nd_range = nd_ranges[nd_zoom] if 0 <= nd_zoom < len(nd_ranges) else 40
-        std_s = cache.get("L:S_FCU_EFIS1_BARO_STD")
         std_n = cache.get("L:N_FCU_EFIS1_BARO_STD")
-        if std_s is not None:
-            baro_std = float(std_s) > 0.5
-        elif std_n is not None:
+        if std_n is not None:
             baro_std = float(std_n) > 0.5
         else:
-            baro_std = self._lv(lvars, "L:S_FCU_EFIS1_BARO_STD") > 0.5
+            baro_std = False
         fd_on = self._lv(lvars, "L:I_FCU_EFIS1_FD") > 0.5
         ap1 = self._lv(lvars, "L:I_FCU_AP1") > 0.5
         ap2 = self._lv(lvars, "L:I_FCU_AP2") > 0.5
@@ -4673,12 +5564,7 @@ class SimConnectStreamer(threading.Thread):
         spd_managed = self._lv(lvars, "L:I_FCU_SPEED_MANAGED") > 0.5
         hdg_managed = self._lv(lvars, "L:I_FCU_HEADING_MANAGED") > 0.5
         alt_managed = self._lv(lvars, "L:I_FCU_ALT_MANAGED") > 0.5
-        # Fenix LS pushbutton: I_ is the lamp. S_ is a click counter and stays > 0.
-        _i_ls = cache.get("L:I_FCU_EFIS1_LS")
-        if _i_ls is not None:
-            ls_on = float(_i_ls) > 0.5
-        else:
-            ls_on = self._lv(lvars, "L:S_FCU_EFIS1_LS") > 1.5 or self._lv(lvars, "L:I_FCU_LOC") > 0.5
+        ls_on = self._captain_ls()
         nd_wxr = self._lv(lvars, "L:I_FCU_EFIS1_WXR") > 0.5 or self._lv(lvars, "L:I_ND_WXR") > 0.5
         magvar = float(self._get(aq, "MAGVAR") or 0.0)
         vor1_freq = self._get(aq, "NAV_ACTIVE_FREQUENCY:1")
@@ -5038,6 +5924,12 @@ class SimConnectStreamer(threading.Thread):
             # some builds publish anim 0..100 → map around mid=50 to ±15
             wxr_tilt = max(-15.0, min(15.0, (a_tilt - 50.0) * 0.3))
 
+        _slow_cache = getattr(self, "_lv_cache", {}) or {}
+        _slow_power_known = bool(
+            "L:I_OH_ELEC_EXT_PWR_L" in _slow_cache
+            or "L:I_DU_PFD_CPT" in _slow_cache
+            or "L:B_EWD_ON" in _slow_cache
+        )
         data = {
             "title": self._get_str(aq, "TITLE"),
             "ias": ias,
@@ -5074,21 +5966,21 @@ class SimConnectStreamer(threading.Thread):
             "ac1V": ac1_v,
             "acEssV": ac_ess_v,
             "dcEssV": dc_ess_v,
-            "acLive": ac_live,
-            "panelOn": ac_live,
-            "duPowered": du_powered,
+            "acLive": ac_live if _slow_power_known else None,
+            "panelOn": ac_live if _slow_power_known else None,
+            "duPowered": du_powered if _slow_power_known else None,
             "batOnly": bool((bat1 or bat2) and not ac_live),
             "batMaster": bat1 or bat2,
             "bat1": bat1,
             "bat2": bat2,
-            "extPwr": ext_on,
-            "extPwrPb": bool(ext_on_raw),
+            "extPwr": ext_on if _slow_power_known else None,
+            "extPwrPb": bool(ext_on_raw) if _slow_power_known else None,
             "extPwrSw": bool(ext_sw_clean),
             "extAvail": ext_avail,
             "extU": bool(ext_u),
             "extL": bool(ext_l),
             "extAvailLamp": bool(ext_u),
-            "extOnLamp": bool(ext_l),
+            "extOnLamp": bool(ext_on_raw) if _slow_power_known else None,
             "extS": round(float(_ext_s), 2),
             "msfsExtOn": bool(msfs_ext_on),
             "gen1": gen1,
@@ -5110,7 +6002,7 @@ class SimConnectStreamer(threading.Thread):
             "ir3Aligned": ir3_aligned,
             "adirsAligned": adirs_aligned,
             "fpCount": int(self._get(aq, "GPS_FLIGHT_PLAN_WP_COUNT")),
-            "coldDark": cold_dark,
+            "coldDark": cold_dark if _slow_power_known else None,
             "fenixSync": True,
             "n1_1": n1_1, "n1_2": n1_2,
             "n2_1": n2_1, "n2_2": n2_2,
@@ -5245,6 +6137,8 @@ class SimConnectStreamer(threading.Thread):
             "ecamBrightL": self._du_bright("L:A_DISPLAY_BRIGHTNESS_ECAM_L", "L:N_DISPLAY_BRIGHTNESS_ECAM_L"),
             "pfdBright": self._du_bright("L:A_DISPLAY_BRIGHTNESS_CO", "L:N_DISPLAY_BRIGHTNESS_CO"),
             "ndBright": self._du_bright("L:A_DISPLAY_BRIGHTNESS_CI_OUTER", "L:N_DISPLAY_BRIGHTNESS_CI"),
+            "pfdBrightFo": self._du_bright("L:A_DISPLAY_BRIGHTNESS_FO", "L:N_DISPLAY_BRIGHTNESS_FO"),
+            "ndBrightFo": self._du_bright("L:A_DISPLAY_BRIGHTNESS_FI_OUTER", "L:N_DISPLAY_BRIGHTNESS_FI"),
             "seatBelts": seatbelts,
             "noSmoke": no_smoke,
             "parkBrk": park_brk,
@@ -5252,7 +6146,7 @@ class SimConnectStreamer(threading.Thread):
             "ac2V": ac2_v,
             "bat1V": bat1_v,
             "bat2V": bat2_v,
-            "fenixDuOn": fenix_du_on,
+            "fenixDuOn": fenix_du_on if _slow_power_known else None,
             # Weather radar (Fenix pedestal S_WR_* / A_WR_*)
             "wxrSys": wxr_sys,
             "wxrMode": wxr_mode_i,
@@ -5694,6 +6588,42 @@ class SimConnectStreamer(threading.Thread):
             self._last_ecam_page = hit
             self._ecam_manual_until = time.time() + 3.0
             self._ecam_all_latched = False
+        # Fenix automatic SD pages do not light a button.
+        # APU while it is starting, ENG while an engine is cranking.
+        # WHEEL is not forced: idle N2 left that page stuck on the next flight.
+        if (
+            not hit and not lit
+            and time.time() > float(getattr(self, "_ecam_manual_until", 0.0))
+            and bool(data.get("onGround", True))
+        ):
+            apu_n = float(data.get("apuN") or cache.get("L:N_APU_N") or 0)
+            n2a = float(data.get("n2_1") or 0)
+            n2b = float(data.get("n2_2") or 0)
+            m1 = bool(data.get("eng1Master")) or float(cache.get("L:S_ENG_MASTER_1") or 0) > 0.5
+            m2 = bool(data.get("eng2Master")) or float(cache.get("L:S_ENG_MASTER_2") or 0) > 0.5
+            phase = None
+            if 2.0 < apu_n < 95.0:
+                phase = "APU"
+            elif (m1 and 8.0 < n2a < 56.0) or (m2 and 8.0 < n2b < 56.0):
+                phase = "ENG"
+            elif getattr(self, "_ecam_phase", None) == "APU" and apu_n >= 95.0:
+                phase = "DOOR"
+            prev_phase = getattr(self, "_ecam_phase", None)
+            if phase and phase != self._last_ecam_page:
+                if not prev_phase:
+                    self._ecam_before_phase = self._last_ecam_page
+                print("[ecam] page", self._last_ecam_page, "->", phase, "phase", flush=True)
+                self._last_ecam_page = phase
+            elif (
+                not phase and prev_phase
+                and self._last_ecam_page == prev_phase
+            ):
+                back = getattr(self, "_ecam_before_phase", None) or "DOOR"
+                if back == "WHEEL":
+                    back = "DOOR"
+                print("[ecam] page", self._last_ecam_page, "->", back, "phase end", flush=True)
+                self._last_ecam_page = back
+            self._ecam_phase = phase
         # No system lamp: Fenix puts the SD on the flight-phase page. In the climb that is CRUISE.
         on_gnd_sd = bool(data.get("onGround", True))
         if (
@@ -6068,7 +6998,7 @@ class SimConnectStreamer(threading.Thread):
             "fuelLo", "fuelLi", "fuelC", "fuelRi", "fuelRo",
             "fuelUsedInd1", "fuelUsedInd2", "fuelTempL", "fuelTempR",
             "fuelPumpL1", "fuelPumpL2", "fuelPumpC1", "fuelPumpC2",
-            "fuelPumpR1", "fuelPumpR2", "fuelXferL", "fuelXferR",
+            "fuelPumpR1", "fuelPumpR2", "fuelXferL", "fuelXferR", "fuelFobInd",
             "condCab1", "condCab2", "condCab3",
             "condDuct1", "condDuct2", "condDuct3",
             "condVlv1", "condVlv2", "condVlv3",
@@ -6172,33 +7102,40 @@ class SimConnectStreamer(threading.Thread):
         """Fenix runs the display self-test when the glass comes up from dark.
 
         The first sample after a server start only remembers the state.
+        The next rise from dark starts the test on that same sample.
         Engines already running must not start a test.
         """
-        powered = bool(powered)
+        lv = getattr(self, "_lv_cache", None) or {}
+        if "L:I_OH_ELEC_EXT_PWR_L" not in lv and "L:I_DU_PFD_CPT" not in lv and "L:B_EWD_ON" not in lv:
+            return
+        powered = bool(powered) or bool(engines_up)
         now = time.time()
-        # Connect publishes power a moment late. That rise is not a cockpit power-on.
-        if not hasattr(self, "_du_power_arm"):
-            self._du_power_arm = now + 3.0
+        lamp_known = (
+            "L:I_OH_ELEC_EXT_PWR_L" in lv
+            or "L:I_OH_ELEC_EXT_PWR_U" in lv
+            or "L:S_OH_ELEC_EXT_PWR" in lv
+        )
+        # A missing lamp is not "off". Opening the Main must not look like a power-up.
+        if not lamp_known and not powered:
+            return
+        if not getattr(self, "_du_state_known", False):
+            self._du_state_known = True
             self._du_powered_prev = powered
+            self._du_dark_since = None if powered else now
+            return
+        if powered:
+            dark_since = getattr(self, "_du_dark_since", None)
+            prev = bool(self._du_powered_prev)
+            self._du_powered_prev = True
             self._du_dark_since = None
+            if prev or engines_up or dark_since is None or (now - float(dark_since)) < 2.0:
+                return
+            self._self_test_token = int(getattr(self, "_self_test_token", 0)) + 1
+            print("[du] self-test", self._self_test_token, flush=True)
             return
-        if now < self._du_power_arm:
-            self._du_powered_prev = powered
-            self._du_dark_since = None
-            return
-        prev = getattr(self, "_du_powered_prev", None)
-        if not powered:
-            if prev:
-                self._du_dark_since = now
-            self._du_powered_prev = False
-            return
-        dark_since = getattr(self, "_du_dark_since", None)
-        self._du_powered_prev = True
-        self._du_dark_since = None
-        if prev is None or prev or dark_since is None or (now - dark_since) < 0.4 or engines_up:
-            return
-        self._self_test_token = int(getattr(self, "_self_test_token", 0)) + 1
-        print("[du] self-test", self._self_test_token, flush=True)
+        self._du_powered_prev = False
+        if getattr(self, "_du_dark_since", None) is None:
+            self._du_dark_since = now
 
     def _take_pulse(self, *names: str) -> bool:
         """True if the sim-frame stream saw this button rise since the last take."""
@@ -6310,15 +7247,16 @@ class SimConnectStreamer(threading.Thread):
             left.append({"text": "SPLRS ARM", "color": "green" if splr else "cyan"})
             left.append({"text": "FLAPS.........T.O", "color": "green" if flaps_to else "cyan"})
             left.append({"text": "T.O CONFIG..TEST", "color": "green"})
-        if aligning and not data.get("attValid"):
+        if aligning:
+            # The line stays for the whole alignment. Attitude is already up after a minute.
             if eng_run:
                 left.append({"text": "IR NOT ALIGNED", "color": "amber"})
             elif align_minutes > 7:
-                left.append({"text": "IR IN ALIGN > 7 MN", "color": "amber"})
+                left.append({"text": "IR IN ALIGN > 7 MN", "color": "green"})
             elif align_minutes > 0:
-                left.append({"text": f"IR IN ALIGN {int(align_minutes)} MN", "color": "amber"})
+                left.append({"text": f"IR IN ALIGN {int(align_minutes)} MN", "color": "green"})
             else:
-                left.append({"text": "IR IN ALIGN", "color": "amber"})
+                left.append({"text": "IR IN ALIGN", "color": "green"})
         # Climb only: levers below the CL detent. At level flight Fenix drops this warning.
         tla_max = max(float(data.get("tla1") or 0), float(data.get("tla2") or 0))
         if (not on_gnd) and float(data.get("vs") or 0) > 400.0 and 8.0 < tla_max < 42.0 and n1_max > 40.0:
@@ -6546,12 +7484,154 @@ class SimConnectStreamer(threading.Thread):
         data["ewdLeft"] = left
         data["ewdRight"] = right
 
+    def _apply_ir_glass(self, data: dict) -> None:
+        """Follow the Fenix upper ECAM, not the align lamps.
+
+        The lamps stay on after the glass already says IR ALIGNED, and the
+        remaining-time LVar runs about a minute ahead of the green memo.
+        Attitude comes up one minute after align starts. Heading, the ND and
+        GPS PRIMARY wait until that memo is gone. The ISIS waits 90 seconds.
+        """
+        live = getattr(self, "_fenix_ewd", None) or {}
+        fresh = (time.time() - float(live.get("ts") or 0)) < 30.0
+        texts = [
+            str(r.get("text") or "").upper()
+            for r in list(live.get("left") or []) + list(live.get("right") or [])
+        ]
+        powered = bool(
+            data.get("acLive") or data.get("duPowered")
+            or data.get("extOnLamp") or data.get("extPwr")
+        )
+        any_on = (
+            float(data.get("adirs1") or 0) >= 0.5
+            or float(data.get("adirs2") or 0) >= 0.5
+            or float(data.get("adirs3") or 0) >= 0.5
+        )
+        lamps = bool(
+            data.get("ir1Aligning") or data.get("ir2Aligning") or data.get("ir3Aligning")
+        )
+        if lamps and not getattr(self, "_ir_lamp_was", False):
+            # A new flight lights the ALIGN lamps. The old heading must go at that moment.
+            self._ir_att_t0 = time.time()
+            self._ir_seen_in = False
+            self._ir_nav_done = False
+            self._ir_minutes = 0
+            self._ir_over7 = False
+            self._fenix_align_hold = False
+        self._ir_lamp_was = lamps
+        if not powered or (not any_on and not lamps):
+            self._ir_att_t0 = None
+            self._ir_seen_in = False
+            self._ir_nav_done = False
+            self._ir_minutes = 0
+            self._ir_over7 = False
+            data["isisAtt"] = False
+            data["attValid"] = False
+            data["hdgValid"] = False
+            data["adirsAligned"] = False
+            return
+        in_line = ""
+        done_line = False
+        not_line = False
+        for text in texts:
+            if "IR NOT ALIGNED" in text:
+                not_line = True
+            elif "IR IN ALIGN" in text:
+                in_line = text
+            elif "IR ALIGNED" in text:
+                done_line = True
+        if fresh and in_line:
+            if getattr(self, "_ir_nav_done", False) or not getattr(self, "_ir_seen_in", False):
+                self._ir_att_t0 = time.time()
+            self._ir_seen_in = True
+            self._ir_nav_done = False
+            self._fenix_align_hold = False
+            over7 = "IR IN ALIGN >" in in_line or "IR IN ALIGN>" in in_line
+            found = re.search(r"IR IN ALIGN\s+(\d+)", in_line)
+            self._ir_over7 = bool(over7)
+            self._ir_minutes = 8 if over7 else (int(found.group(1)) if found else 0)
+        elif fresh and (done_line or getattr(self, "_ir_seen_in", False)) and not not_line:
+            self._ir_nav_done = True
+            self._ir_over7 = False
+            self._ir_minutes = 0
+        if (
+            data.get("adirsAligned") and data.get("hdgValid")
+            and not lamps and not in_line and not not_line
+            and fresh
+            and texts
+            and not getattr(self, "_ir_seen_in", False)
+        ):
+            # Joined a flight that is already aligned. Do not run the 90 s ISIS wait.
+            data["isisAtt"] = True
+            self._ir_nav_done = True
+            return
+        if not getattr(self, "_ir_att_t0", None):
+            self._ir_att_t0 = time.time()
+        elapsed = time.time() - float(self._ir_att_t0)
+        data["isisAtt"] = bool(getattr(self, "_ir_nav_done", False) or elapsed >= 90.0)
+
+        def _aligned_out() -> None:
+            data["ir1Aligning"] = False
+            data["ir2Aligning"] = False
+            data["ir3Aligning"] = False
+            data["ir1Aligned"] = float(data.get("adirs1") or 0) >= 0.5
+            data["ir2Aligned"] = float(data.get("adirs2") or 0) >= 0.5
+            data["ir3Aligned"] = float(data.get("adirs3") or 0) >= 0.5
+            data["adirsAligned"] = True
+            data["attValid"] = True
+            data["hdgValid"] = True
+            data["gpsPrimary"] = True
+            data["alignMinutes"] = 0
+            data["alignLeftMs"] = 0.0
+            data["isisAtt"] = True
+
+        def _aligning_out() -> None:
+            data["ir1Aligning"] = True
+            data["ir2Aligning"] = True
+            data["ir3Aligning"] = True
+            data["ir1Aligned"] = False
+            data["ir2Aligned"] = False
+            data["ir3Aligned"] = False
+            data["adirsAligned"] = False
+            data["attValid"] = elapsed >= 60.0
+            data["hdgValid"] = False
+            data["gpsPrimary"] = False
+            minutes = int(getattr(self, "_ir_minutes", 0) or 0)
+            if minutes > 0:
+                data["alignMinutes"] = minutes
+                data["alignLeftMs"] = float(minutes) * 60000.0
+
+        if not_line:
+            data["attValid"] = False
+            data["hdgValid"] = False
+            data["adirsAligned"] = False
+            data["gpsPrimary"] = False
+            data["isisAtt"] = False
+            return
+        if getattr(self, "_ir_nav_done", False):
+            _aligned_out()
+            return
+        if getattr(self, "_ir_seen_in", False) or in_line:
+            _aligning_out()
+            return
+        # No Fenix memo yet. Lamps may still be the only sign. Attitude still
+        # comes up at one minute, heading stays down while a lamp is lit.
+        if data.get("ir1Aligning") or data.get("ir2Aligning") or data.get("ir3Aligning"):
+            data["attValid"] = elapsed >= 60.0
+            data["hdgValid"] = False
+            data["adirsAligned"] = False
+            data["gpsPrimary"] = False
+
     def _patch_fast_lvars_inplace(self, data: dict, lvars) -> None:
         """In-place FCU / brightness patch from LVar cache (no SimConnect .value)."""
         fcu_spd = self._lv(lvars, "L:N_FCU_SPEED")
         fcu_hdg = self._lv(lvars, "L:N_FCU_HEADING")
         fcu_alt_raw = self._lv(lvars, "L:N_FCU_ALTITUDE")
-        fcu_vs = self._lv(lvars, "L:N_FCU_VERTICAL_SPEED")
+        fcu_vs = self._pick_fcu_vs(
+            self._lv(lvars, "L:N_FCU_VERTICAL_SPEED"),
+            self._lv(lvars, "L:N_FCU_VS"),
+            self._lv(lvars, "L:S_FCU_VERTICAL_SPEED"),
+        )
         fcu_alt = fcu_alt_raw * 100.0 if 0 < fcu_alt_raw <= 450 else fcu_alt_raw
         # Sticky last-good EFIS (None ticks must not reset mode to ROSE ILS=0)
         if not hasattr(self, "_last_nd_mode"):
@@ -6604,16 +7684,29 @@ class SimConnectStreamer(threading.Thread):
             return False, False
 
         l_known, ext_l = _bit("L:I_OH_ELEC_EXT_PWR_L")
+        _power_known = bool(
+            l_known
+            or "L:I_DU_PFD_CPT" in cache
+            or "L:B_EWD_ON" in cache
+        )
         u_known, ext_u = _bit("L:I_OH_ELEC_EXT_PWR_U")
         _on_known, ext_on_alt = _bit("L:I_OH_ELEC_EXT_PWR_ON")
         if not _on_known:
             ext_on_alt = self._lv(lvars, "L:I_OH_ELEC_EXT_PWR_ON") > 0.5
         _ms_known, msfs_ext_on = _bit("EXTERNAL POWER ON")
         if not _ms_known:
+            _ms_known, msfs_ext_on = _bit("EXTERNAL_POWER_ON")
+        if not _ms_known:
             msfs_ext_on = self._lv(lvars, "EXTERNAL POWER ON") > 0.5
+        if not msfs_ext_on:
+            msfs_ext_on = self._msfs_flag("EXTERNAL_POWER_ON", "EXTERNAL POWER ON")
         _av_known, msfs_ext_avail = _bit("EXTERNAL POWER AVAILABLE")
         if not _av_known:
+            _av_known, msfs_ext_avail = _bit("EXTERNAL_POWER_AVAILABLE")
+        if not _av_known:
             msfs_ext_avail = self._lv(lvars, "EXTERNAL POWER AVAILABLE") > 0.5
+        if not msfs_ext_avail:
+            msfs_ext_avail = self._msfs_flag("EXTERNAL_POWER_AVAILABLE", "EXTERNAL POWER AVAILABLE")
         fenix_on = bool(ext_sw or ext_l or ext_on_alt)
         ac1_v_p = float(data.get("ac1V") or 0)
         ac_ess_v_p = float(data.get("acEssV") or 0)
@@ -6624,10 +7717,10 @@ class SimConnectStreamer(threading.Thread):
         # Blue ON lamp when SimConnect returns it. If that LVar is missing, the
         # AVAIL lamp being out while the GPU is still there is the ON state.
         # AVAIL lit, or no GPU, stays dark. Batteries do not power the displays.
-        if l_known:
-            fenix_on_evidenced = bool(ext_l or ext_on_alt or ext_sw)
-        else:
-            fenix_on_evidenced = bool(u_known and not ext_u and msfs_ext_on and msfs_ext_avail)
+        fenix_on_evidenced = bool(
+            ext_l or ext_on_alt or ext_sw or self._ext_button_on()
+            or (u_known and not ext_u and msfs_ext_on and msfs_ext_avail)
+        )
         avail_only_p = bool(ext_u and not fenix_on_evidenced)
         ext_on_pb = bool(fenix_on_evidenced) and not avail_only_p
         if ext_on_pb:
@@ -6639,12 +7732,16 @@ class SimConnectStreamer(threading.Thread):
         data["bat1"] = bat1
         data["bat2"] = bat2
         data["extAvail"] = ext_avail
-        data["extPwrPb"] = bool(ext_on_pb)
         data["extPwrSw"] = bool(ext_sw)
         data["extU"] = bool(ext_u)
         data["extL"] = bool(ext_l)
         data["extAvailLamp"] = bool(ext_u)
-        data["extOnLamp"] = bool(ext_on_pb)
+        if _power_known:
+            data["extPwrPb"] = bool(ext_on_pb)
+            data["extOnLamp"] = bool(ext_on_pb)
+        else:
+            data["extPwrPb"] = None
+            data["extOnLamp"] = None
         data["extS"] = round(float(_ext_s), 2)
         data["msfsExtOn"] = bool(msfs_ext_on)
         pot_up_p = (pfd_bright > 0.05 or ecam_u > 0.05 or annun > 0.05)
@@ -6701,10 +7798,11 @@ class SimConnectStreamer(threading.Thread):
             data["gen1"] = True
         if eng_run and (_n2b >= 50.0 or _n1b >= 24.0):
             data["gen2"] = True
-        # additive: EXT ON pb alone counts as powered source
+        # Cockpit truth is the blue ON lamp, a running APU, the engines, or a lit DU.
+        # MSFS EXTERNAL POWER ON stays 1 while only the AVAIL lamp is lit.
+        # Annunciator brightness stays 1 on a cold aircraft and must not light the DUs.
         has_ac = bool(
-            ext_on_pb or eng_run
-            or data.get("apuGen") or data.get("gen1") or data.get("gen2")
+            ext_on_pb or eng_run or fenix_du_lit or data.get("apuGen")
         )
         if not has_ac:
             self._sticky_ac_live = False
@@ -6725,6 +7823,12 @@ class SimConnectStreamer(threading.Thread):
             data["duPowered"] = True
             if not data.get("extPwr") and ext_on_pb:
                 data["extPwr"] = True
+        elif not _power_known:
+            data["acLive"] = None
+            data["coldDark"] = None
+            data["fenixDuOn"] = None
+            data["duPowered"] = None
+            data["extPwr"] = None
         else:
             data["acLive"] = False
             data["coldDark"] = True
@@ -6781,6 +7885,8 @@ class SimConnectStreamer(threading.Thread):
         if fcu_alt > 0:
             data["fcuAlt"] = fcu_alt
         data["fcuVs"] = fcu_vs
+        if "L:S_FCU_VERTICAL_SPEED" in cache and cache["L:S_FCU_VERTICAL_SPEED"] is not None:
+            data["vsMode"] = float(cache["L:S_FCU_VERTICAL_SPEED"])
         data["spdManaged"] = self._lv(lvars, "L:I_FCU_SPEED_MANAGED") > 0.5
         data["hdgManaged"] = self._lv(lvars, "L:I_FCU_HEADING_MANAGED") > 0.5
         if "L:B_FCU_HEADING_DASHED" in cache:
@@ -6828,23 +7934,15 @@ class SimConnectStreamer(threading.Thread):
             data["xpdrAltRptg"] = float(cache["L:S_XPDR_ALTREPORTING"] or 0) > 0.5
         if "L:S_TCAS_RANGE" in cache and cache["L:S_TCAS_RANGE"] is not None:
             data["tcasRange"] = int(round(float(cache["L:S_TCAS_RANGE"])))
-        # Fenix LS pb: I_ lamp is the state. S_ only counts clicks.
-        if cache.get("L:I_FCU_EFIS1_LS") is not None:
-            data["ls"] = float(cache["L:I_FCU_EFIS1_LS"]) > 0.5
-        else:
-            ls_raw = self._lv(lvars, "L:S_FCU_EFIS1_LS")
-            data["ls"] = ls_raw > 1.5 or self._lv(lvars, "L:I_FCU_LOC") > 0.5
+        data["ls"] = self._captain_ls()
         data["ap1"] = self._lv(lvars, "L:I_FCU_AP1") > 0.5
         data["athr"] = self._lv(lvars, "L:I_FCU_ATHR") > 0.5
-        # Fenix baro: S_BARO_STD (>0.5 / sometimes 1) or N_BARO_STD; MODE is unit (0 inHg / 1 hPa), NOT STD
-        std_s = cache.get("L:S_FCU_EFIS1_BARO_STD")
+        # N_BARO_STD is the EFIS STD pull. S_BARO_STD stays 1 and must not force STD.
         std_n = cache.get("L:N_FCU_EFIS1_BARO_STD")
-        if std_s is not None:
-            data["std"] = float(std_s) > 0.5
-        elif std_n is not None:
+        if std_n is not None:
             data["std"] = float(std_n) > 0.5
         else:
-            data["std"] = self._lv(lvars, "L:S_FCU_EFIS1_BARO_STD") > 0.5
+            data["std"] = False
         # Live QNH from Fenix HPA LVar (KOHLSMAN alone lagged / stayed sticky)
         baro_hpa = cache.get("L:N_FCU_EFIS1_BARO_HPA")
         if baro_hpa is not None and 800.0 <= float(baro_hpa) <= 1100.0:
@@ -6966,6 +8064,14 @@ class SimConnectStreamer(threading.Thread):
             data["ecamBrightU"] = ewd_b
         if sd_b is not None:
             data["ecamBrightL"] = sd_b
+        pfd_fo = self._du_bright("L:A_DISPLAY_BRIGHTNESS_FO", "L:N_DISPLAY_BRIGHTNESS_FO")
+        nd_fo = self._du_bright("L:A_DISPLAY_BRIGHTNESS_FI_OUTER", "L:N_DISPLAY_BRIGHTNESS_FI")
+        if nd_fo is None:
+            nd_fo = self._du_bright("L:A_DISPLAY_BRIGHTNESS_FI", "L:N_DISPLAY_BRIGHTNESS_FI")
+        if pfd_fo is not None:
+            data["pfdBrightFo"] = pfd_fo
+        if nd_fo is not None:
+            data["ndBrightFo"] = nd_fo
         # Sticky SD — ONLY S_* rising edge (I_* = Fenix auto lights → ignore)
         ecam_s_map = (
             ("L:S_ECAM_ENGINE", "ENG"), ("L:S_ECAM_BLEED", "BLEED"),
@@ -7159,16 +8265,27 @@ class SimConnectStreamer(threading.Thread):
         )
         with _panel_lock:
             _ps_pwr = str(_panel_state.get("panelState") or "")
-        if _panel_state_is_irs_ready(_ps_pwr):
-            # Fenix Ready / Turn Around already has the glass on. The blue lamp
-            # LVar often stays 0 after that preset, so the panel state is the source.
+        _du_lit_u = (
+            float(cache.get("L:I_DU_PFD_CPT") or 0) > 0.5
+            or float(cache.get("L:B_EWD_ON") or 0) > 0.5
+        )
+        _src_u = bool(
+            ext_on_pb or eng1_up or eng2_up or _apu_up or _du_lit_u or self._ext_button_on()
+        )
+        _grace_u = bool(
+            getattr(self, "_ready_pwr_t", 0.0)
+            and (time.time() - float(self._ready_pwr_t)) < 2.5
+        )
+        if _panel_state_is_irs_ready(_ps_pwr) and (_src_u or _grace_u):
+            # Ready lights the glass only while a real source is there, or for a
+            # moment after the click while the EXT lamp LVar is still catching up.
             data["panelState"] = _ps_pwr
             data["panelIrsReady"] = True
             data["acLive"] = True
             data["coldDark"] = False
             data["fenixDuOn"] = True
             data["duPowered"] = True
-        elif _panel_state_is_cold(_ps_pwr) and not ext_on_pb and not (eng1_up or eng2_up) and not _apu_up:
+        elif _power_known and not _src_u and not _grace_u:
             data["panelState"] = _ps_pwr
             data["panelIrsReady"] = False
             data["gen1"] = False
@@ -7223,6 +8340,18 @@ class SimConnectStreamer(threading.Thread):
                 self._irs_cold_latch = bool(cold)
             if cold and a1 < 0.5 and a2 < 0.5 and a3 < 0.5:
                 self._irs_cold_latch = False
+            powered_irs = bool(
+                data.get("acLive") or data.get("duPowered") or data.get("extPwr") or data.get("extOnLamp")
+            )
+            if (aln1 or aln2 or aln3) or (
+                cold
+                and getattr(self, "_irs_cold_latch", False)
+                and powered_irs
+                and (a1 >= 0.5 or a2 >= 0.5 or a3 >= 0.5)
+                and not (aln1 or aln2 or aln3)
+            ):
+                # Align lamps are a new flight. Cold and Dark in the EFB name is not.
+                self._irs_cold_latch = False
             if cold and getattr(self, "_irs_cold_latch", False):
                 # Cold and Dark was just selected. Leftover NAV must not keep the horizon.
                 any_on = False
@@ -7246,12 +8375,34 @@ class SimConnectStreamer(threading.Thread):
             ).upper()
             if ewd_fresh and ("IR IN ALIGN" in ewd_txt or "IR NOT ALIGNED" in ewd_txt):
                 any_aln = True
+            if ready and not cold:
+                # EFB Ready is aligned at the click. A leftover align line must not hold it.
+                any_aln = False
+                any_on = True
+                aln1 = aln2 = aln3 = False
+                if a1 < 0.5:
+                    a1 = 1.0
+                if a2 < 0.5:
+                    a2 = 1.0
+                if a3 < 0.5:
+                    a3 = 1.0
+                data["adirs1"] = a1
+                data["adirs2"] = a2
+                data["adirs3"] = a3
+                data["ir1Aligning"] = False
+                data["ir2Aligning"] = False
+                data["ir3Aligning"] = False
+                soft = True
+                self._fenix_align_hold = True
+                self._fenix_align_n = 30
             # This Fenix build leaves B_EIS_ATT_VALID and B_ADIRS at 0 after alignment.
             # Aligned is: selectors on, ALIGN lamps out, and Fenix is not drawing the IR line.
             fenix_done = (
                 any_on and not any_aln and ewd_fresh
+                and bool(ewd_txt.strip())
                 and "IR IN ALIGN" not in ewd_txt
                 and "IR NOT ALIGNED" not in ewd_txt
+                and not getattr(self, "_ir_seen_in", False)
             )
             if fenix_done:
                 self._fenix_align_n = getattr(self, "_fenix_align_n", 0) + 1
@@ -7259,7 +8410,10 @@ class SimConnectStreamer(threading.Thread):
                 self._fenix_align_n = 0
             if self._fenix_align_n >= 30:
                 self._fenix_align_hold = True
-            if any_aln or not any_on:
+            if (
+                any_aln or not any_on or not ewd_fresh
+                or not ewd_txt.strip() or "IR IN ALIGN" in ewd_txt
+            ):
                 self._fenix_align_hold = False
             fenix_ok = bool(getattr(self, "_fenix_align_hold", False))
             any_ok = (b_ok or eis_att or fenix_ok) and not any_aln
@@ -7381,6 +8535,7 @@ class SimConnectStreamer(threading.Thread):
         self._fill_isis_block(data, lvars=lvars, aq=None)
         if "L:S_MIP_PARKING_BRAKE" in cache and float(cache.get("L:S_MIP_PARKING_BRAKE") or 0) > 0.5:
             data["parkBrk"] = True
+        self._apply_ir_glass(data)
         self._fill_ewd_buffers(
             data,
             align_minutes=int(data.get("alignMinutes") or 0),
@@ -7528,6 +8683,19 @@ class SimConnectStreamer(threading.Thread):
             print(f"[rmp] event {key}: {e}", flush=True)
 
     def _apply_rmp_cmd(self, cmd: dict[str, Any]) -> None:
+        if str(cmd.get("act") or "") == "isis":
+            key = str(cmd.get("key") or "")
+            name = _ISIS_PULSE.get(key)
+            if name:
+                self._pulse_lvar(name, 2.0)
+            if key == "baroEnc":
+                try:
+                    delta = float(cmd.get("value"))
+                except (TypeError, ValueError):
+                    delta = 0.0
+                if delta in (1.0, -1.0):
+                    self._inc_lvar("L:E_MIP_ISFD_BARO", delta)
+            return
         if str(cmd.get("act") or "") == "ecp":
             name = _ECP_KEYS.get(str(cmd.get("key") or ""))
             if name:
@@ -7780,8 +8948,26 @@ class SimConnectStreamer(threading.Thread):
             if "PLANE_PITCH_DEGREES" in cache:
                 data["pitch"] = -self._rad2deg(cache["PLANE_PITCH_DEGREES"])
             if "PLANE_BANK_DEGREES" in cache:
-                # This aircraft's positive bank is a left turn. PFD positive is right bank.
-                data["bank"] = -self._rad2deg(cache["PLANE_BANK_DEGREES"])
+                # Positive bank is a right wing down, same as the PFD horizon.
+                data["bank"] = self._rad2deg(cache["PLANE_BANK_DEGREES"])
+            if "AUTOPILOT_FLIGHT_DIRECTOR_PITCH" in cache and cache["AUTOPILOT_FLIGHT_DIRECTOR_PITCH"] is not None:
+                data["fdPitch"] = float(cache["AUTOPILOT_FLIGHT_DIRECTOR_PITCH"])
+            if "AUTOPILOT_FLIGHT_DIRECTOR_BANK" in cache and cache["AUTOPILOT_FLIGHT_DIRECTOR_BANK"] is not None:
+                data["fdBank"] = float(cache["AUTOPILOT_FLIGHT_DIRECTOR_BANK"])
+            if "RUDDER_POSITION" in cache and cache["RUDDER_POSITION"] is not None:
+                data["rud"] = float(cache["RUDDER_POSITION"])
+            if "RUDDER_PEDAL_POSITION" in cache and cache["RUDDER_PEDAL_POSITION"] is not None:
+                data["rudderPedal"] = float(cache["RUDDER_PEDAL_POSITION"])
+            _lv_ped = getattr(self, "_lv_cache", {}) or {}
+            for _pn in ("L:N_FC_RUDDER_PEDAL", "L:N_FC_PEDAL_RUDDER_CAPT", "L:N_FC_PEDAL_RUDDER_FO"):
+                if _lv_ped.get(_pn) is None:
+                    continue
+                try:
+                    _pv = float(_lv_ped[_pn])
+                except (TypeError, ValueError):
+                    continue
+                if abs(_pv) >= abs(float(data.get("rudderPedal") or 0)):
+                    data["rudderPedal"] = _pv
             # additive: ND map center must update at attitude rate (was deep-only → lag)
             if "PLANE_LATITUDE" in cache and cache["PLANE_LATITUDE"] is not None:
                 data["lat"] = float(cache["PLANE_LATITUDE"])
@@ -7939,6 +9125,8 @@ class SimConnectStreamer(threading.Thread):
                 data["fobKg"] = float(int(float(data["fobKg"]) // 10) * 10)
             if "TOTAL_WEIGHT" in cache and cache["TOTAL_WEIGHT"] is not None:
                 data["gwKg"] = round(float(cache["TOTAL_WEIGHT"]) * 0.453592, 0)
+            if "ZULU_TIME" in cache and cache["ZULU_TIME"] is not None:
+                data["zuluSec"] = int(float(cache["ZULU_TIME"])) % 86400
             if "NAV_CDI:1" in cache:
                 data["locDev"] = float(cache["NAV_CDI:1"])
             if "NAV_GSI:1" in cache:
@@ -8079,8 +9267,12 @@ class SimConnectStreamer(threading.Thread):
                         data[key] = float(lv[name])
                     except (TypeError, ValueError):
                         pass
-            if lv.get("L:N_FCU_EFIS2_BARO_STD") is not None:
-                data["efisRStd"] = 1.0 if float(lv["L:N_FCU_EFIS2_BARO_STD"]) > 0.5 else 0.0
+            std_n = lv.get("L:N_FCU_EFIS2_BARO_STD")
+            std_s = lv.get("L:S_FCU_EFIS2_BARO_STD")
+            if std_n is not None:
+                data["efisRStd"] = 1.0 if float(std_n) > 0.5 else 0.0
+            elif std_s is not None:
+                data["efisRStd"] = 1.0 if float(std_s) > 0.5 else 0.0
             for key, name in (
                 ("efisRFd", "L:I_FCU_EFIS2_FD"),
                 ("efisRLs", "L:I_FCU_EFIS2_LS"),
@@ -8201,7 +9393,7 @@ class SimConnectStreamer(threading.Thread):
             hdg = self._rad2deg(self._get(aq, "PLANE_HEADING_DEGREES_MAGNETIC")) % 360
             track = self._rad2deg(self._get(aq, "GPS_GROUND_MAGNETIC_TRACK")) % 360
             pitch = -self._rad2deg(self._get(aq, "PLANE_PITCH_DEGREES"))
-            bank = -self._rad2deg(self._get(aq, "PLANE_BANK_DEGREES"))
+            bank = self._rad2deg(self._get(aq, "PLANE_BANK_DEGREES"))
             lat = self._get(aq, "PLANE_LATITUDE")
             lon = self._get(aq, "PLANE_LONGITUDE")
             mach = self._get(aq, "AIRSPEED_MACH")
@@ -8220,11 +9412,52 @@ class SimConnectStreamer(threading.Thread):
             pass
         return data
 
+    def _isis_frame(self, data: dict, hz, ac, now) -> bytes:
+        """Attitude-sized packet. The full display packet was backing up on Wi-Fi."""
+        isis = data.get("isis") if isinstance(data.get("isis"), dict) else {}
+        body = {
+            "connected": True,
+            "error": "",
+            "hz": hz,
+            "aircraft": ac,
+            "ts": now,
+            "partial": True,
+            "data": {
+                "_srvTs": now,
+                "pitch": data.get("pitch"),
+                "bank": data.get("bank"),
+                "ias": data.get("ias"),
+                "attValid": data.get("attValid"),
+                "isisAtt": data.get("isisAtt"),
+                "ir1Aligning": data.get("ir1Aligning"),
+                "extPwrPb": data.get("extPwrPb"),
+                "extOnLamp": data.get("extOnLamp"),
+                "extPwr": data.get("extPwr"),
+                "apuGen": data.get("apuGen"),
+                "gen1": data.get("gen1"),
+                "gen2": data.get("gen2"),
+                "bat1": data.get("bat1"),
+                "bat2": data.get("bat2"),
+                "panelIrsReady": data.get("panelIrsReady"),
+                "selfTestToken": data.get("selfTestToken"),
+                "qnh": data.get("qnh"),
+                "std": data.get("std"),
+                "baroStd": data.get("baroStd"),
+                "isis": isis,
+                "isisQnh": data.get("isisQnh"),
+                "isisStd": data.get("isisStd"),
+                "isisLs": data.get("isisLs"),
+                "isisBugs": data.get("isisBugs"),
+                "isisBrightness": data.get("isisBrightness"),
+            },
+        }
+        return json.dumps(body, separators=(",", ":")).encode("utf-8")
+
     def _broadcast(self):
         payload = json.dumps(snapshot_live(), separators=(",", ":")).encode("utf-8")
         self._broadcast_raw(payload)
 
-    def _broadcast_raw(self, payload: bytes):
+    def _broadcast_raw(self, payload: bytes, isis_payload: bytes | None = None):
         dead = []
         with _ws_clients_lock:
             # Several PCs, each with a full display set. Drop only a reconnect storm.
@@ -8239,7 +9472,8 @@ class SimConnectStreamer(threading.Thread):
             clients = list(_ws_clients)
         for c in clients:
             try:
-                c.send_text(payload)
+                blob = isis_payload if (isis_payload is not None and str(c.du).lower() == "isis") else payload
+                c.send_text(blob)
             except Exception:
                 dead.append(c)
         if dead:
@@ -8247,6 +9481,19 @@ class SimConnectStreamer(threading.Thread):
                 for c in dead:
                     if c in _ws_clients:
                         _ws_clients.remove(c)
+
+
+def _attach_runway(snap: dict) -> None:
+    """Add runway and remaining_distance from the live position. Never raises."""
+    data = snap.get("data")
+    if not isinstance(data, dict):
+        return
+    try:
+        import runway_live
+        runway_live.apply_runway(data)
+    except Exception:
+        data["runway"] = None
+        data["remaining_distance"] = None
 
 
 def snapshot_live(aircraft_filter: str | None = None) -> dict:
@@ -8268,6 +9515,7 @@ def snapshot_live(aircraft_filter: str | None = None) -> dict:
     if aircraft_filter in ("fenix", "myown") and snap.get("connected"):
         # Always stream whatever is loaded; UI labels the selected mode
         snap["requested"] = aircraft_filter
+    _attach_runway(snap)
     return snap
 
 
@@ -8277,6 +9525,10 @@ class WsClient:
         self.handler = handler
         self.sock = handler.request
         self.du = str(du or "")
+        try:
+            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except Exception:
+            pass
         self.ip = _peer_ip(ip)
         self._lock = threading.Lock()
 
@@ -8398,6 +9650,43 @@ class Handler(SimpleHTTPRequestHandler):
             if parsed.path == "/api/traffic/network":
                 body = self._read_json_body() or {}
                 return self._json(200, _set_network_mode(str(body.get("mode") or "off")))
+            if parsed.path == "/api/dcdu/logon":
+                body = self._read_json_body() or {}
+                return self._json(200, _dcdu_set_logon(
+                    body.get("callsign"),
+                    body.get("logon"),
+                    body.get("network"),
+                ))
+            if parsed.path == "/api/dcdu/network":
+                body = self._read_json_body() or {}
+                return self._json(200, _dcdu_set_network(body.get("network") or body.get("mode")))
+            if parsed.path == "/api/vraas/test":
+                eng = _vraas_engine()
+                if eng is None:
+                    return self._json(200, {"ok": False, "error": "engine offline"})
+                return self._json(200, eng.test_callout())
+            if parsed.path == "/api/dcdu/test":
+                body = self._read_json_body() or {}
+                return self._json(200, _dcdu_test_set(bool(body.get("on"))))
+            if parsed.path == "/api/dcdu/check":
+                return self._json(200, _dcdu_check_now())
+            if parsed.path == "/api/isis/press":
+                return self._api_isis_press()
+            if parsed.path == "/api/dcdu/reply":
+                body = self._read_json_body() or {}
+                try:
+                    mid = int(body.get("id") or 0)
+                except (TypeError, ValueError):
+                    mid = 0
+                return self._json(200, _dcdu_reply(mid, body.get("reply")))
+            if parsed.path == "/graphql" or parsed.path.startswith("/graphql"):
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length > 0 else b""
+                return self._proxy_fenix_gateway(self.path, body=raw, method="POST")
+            if parsed.path.startswith("/fenix/"):
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length > 0 else b""
+                return self._proxy_fenix_gateway(self.path, body=raw, method="POST")
             return self._json(404, {"error": "not found"})
         except Exception as e:
             try:
@@ -8413,6 +9702,27 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception:
             return None
         return body if isinstance(body, dict) else None
+
+    def _api_isis_press(self):
+        body = self._read_json_body()
+        if body is None:
+            return self._json(400, {"ok": False, "error": "bad json"})
+        key = str(body.get("key") or "")
+        if key not in _ISIS_PULSE and key != "baroEnc":
+            return self._json(400, {"ok": False, "error": "key"})
+        cmd = {"act": "isis", "key": key}
+        if key == "baroEnc":
+            try:
+                delta = float(body.get("value"))
+            except (TypeError, ValueError):
+                return self._json(400, {"ok": False, "error": "value"})
+            if delta not in (1.0, -1.0):
+                return self._json(400, {"ok": False, "error": "value"})
+            cmd["value"] = delta
+        with _rmp_cmd_lock:
+            if len(_rmp_cmd_q) < 64:
+                _rmp_cmd_q.append(cmd)
+        return self._json(200, {"ok": True})
 
     def _api_presence(self):
         body = self._read_json_body()
@@ -8503,35 +9813,256 @@ class Handler(SimpleHTTPRequestHandler):
                 _acp_cmd_q.append(cmd)
         return self._json(200, {"ok": True, "queued": cmd})
 
-    def _efb_index(self):
-        """Fenix shell. The document URL must stay /efb/ so Angular's route is empty, not index.html."""
-        target = TOOLS / "efb" / "index.html"
-        body = target.read_bytes()
+    def _efb_index(self, fo: bool = False):
+        """Live Fenix EFB shell under /efb/. Stale local index.html hashes make the tablet black."""
+        text = ""
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:8083/", timeout=8) as resp:
+                text = resp.read().decode("utf-8", "replace")
+        except Exception:
+            # Offline fallback — may be outdated if Fenix rebuilt its bundles.
+            for cand in (
+                (TOOLS / "efb_fo" / "index.html") if fo else None,
+                TOOLS / "efb" / "index.html",
+            ):
+                if cand is not None and cand.is_file():
+                    text = cand.read_text(encoding="utf-8", errors="replace")
+                    break
+        if not text:
+            return self._json(502, {"error": "Fenix EFB not reachable on :8083"})
+        # Fenix serves at / with <base href="/">. Our window lives at /efb/.
+        if re.search(r'<base\s+href=', text, flags=re.I):
+            text = re.sub(
+                r'(<base\s+href=")[^"]*(")',
+                r'\1/efb/\2',
+                text,
+                count=1,
+                flags=re.I,
+            )
+        else:
+            text = text.replace("<head>", '<head><base href="/efb/">', 1)
+            text = text.replace("<head ", '<head><base href="/efb/">', 1)
+        if fo:
+            text = re.sub(
+                r"<title>[^<]*</title>",
+                "<title>Fenix Display — EFB FO</title>",
+                text,
+                count=1,
+                flags=re.I,
+            )
+            inject = (
+                "<script>try{document.title=\"Fenix Display — EFB FO\";"
+                "setInterval(function(){if(document.title.indexOf(\"EFB FO\")<0)"
+                "document.title=\"Fenix Display — EFB FO\";},800);}catch(e){}</script>"
+            )
+            if "EFB FO\";setInterval" not in text:
+                text = text.replace("</body>", inject + "</body>")
+        else:
+            # Keep a stable captain title for Edge window matching; FenixSim EFB still accepted.
+            text = re.sub(
+                r"<title>[^<]*</title>",
+                "<title>Fenix Display — EFB Captain</title>",
+                text,
+                count=1,
+                flags=re.I,
+            )
+        close = (
+            '<button id="a320EfbClose" type="button" '
+            'style="position:fixed;top:8px;right:8px;z-index:2147483647;padding:8px 14px;'
+            'background:#101820;color:#fff;border:1px solid #8fd0ff;border-radius:6px;'
+            'font:600 16px Segoe UI,sans-serif" '
+            'onclick="window.close()">Schließen</button>'
+        )
+        if "a320EfbClose" not in text:
+            text = text.replace("</body>", close + "</body>")
+        # Mild MIP corner rounding when the Windows title bar is off.
+        if "/du_mip.css" not in text:
+            text = text.replace(
+                "</head>",
+                '<link rel="stylesheet" href="/du_mip.css"/>'
+                '<script src="/du_mip.js"></script></head>',
+                1,
+            )
+        body = text.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
+    def _request_public_origin(self) -> str:
+        """Origin the browser used to reach us (LAN IP on the Pi, 127.0.0.1 on the sim PC)."""
+        host = (self.headers.get("Host") or "127.0.0.1:%d" % PORT).split(",")[0].strip()
+        if not host:
+            host = "127.0.0.1:%d" % PORT
+        return "http://" + host
+
     def _proxy_fenix_efb(self, upstream_path: str):
-        """Same Fenix EFB bytes. A file under tools/efb overrides the copy we can edit."""
+        """Same Fenix EFB bytes. JS is rewritten so the tablet talks to :8765, not :8083."""
         url = "http://127.0.0.1:8083" + upstream_path
         try:
             with urllib.request.urlopen(url, timeout=20) as resp:
                 body = resp.read()
                 ctype = resp.headers.get("Content-Type", "application/octet-stream")
+            low = (ctype or "").lower()
+            if upstream_path.split("?", 1)[0].endswith(".js") or "javascript" in low:
+                # Live Fenix builds force :8083 unless production. Our shell is on :8765, so
+                # keep window.location.origin (works on the sim PC and on the Pi).
+                origin = self._request_public_origin().encode("ascii", "ignore")
+                body = body.replace(b"http://127.0.0.1:8083", origin)
+                body = body.replace(b"http://localhost:8083", origin)
+                # getHostUrl(): drop the ":8083" rewrite (no semicolon before closing brace)
+                body = body.replace(
+                    b'getHostUrl(){let S=window.location.origin;return r.N.production||(S=S.substring(0,S.lastIndexOf(":")),S+=":8083"),S}',
+                    b"getHostUrl(){return window.location.origin}",
+                )
+                body = re.sub(
+                    br"getHostUrl\(\)\{let S=window\.location\.origin;return [^}]+\}",
+                    b"getHostUrl(){return window.location.origin}",
+                    body,
+                    count=1,
+                )
+                # backendUrl: drop y.port="8083"
+                body = body.replace(
+                    b'const y=new URL(window.location.origin);o.N.production||(y.port="8083"),this.backendUrl=y.origin+"/fenix"',
+                    b'const y=new URL(window.location.origin);this.backendUrl=y.origin+"/fenix"',
+                )
+                body = body.replace(
+                    b"const y=new URL(window.location.origin);o.N.production||(y.port=\"8083\"),this.backendUrl=y.origin+\"/fenix\"",
+                    b"const y=new URL(window.location.origin);this.backendUrl=y.origin+\"/fenix\"",
+                )
             self.send_response(200)
             self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
         except Exception as exc:
             return self._json(502, {"error": str(exc), "url": url})
 
+    def _proxy_fenix_gateway(self, upstream_path: str, body: bytes | None = None, method: str = "GET"):
+        """Forward EFB GraphQL /fenix API calls to the live Fenix gateway on :8083."""
+        url = "http://127.0.0.1:8083" + upstream_path
+        try:
+            req = urllib.request.Request(url, data=body, method=method)
+            ctype = self.headers.get("Content-Type")
+            if ctype:
+                req.add_header("Content-Type", ctype)
+            accept = self.headers.get("Accept")
+            if accept:
+                req.add_header("Accept", accept)
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                out = resp.read()
+                out_type = resp.headers.get("Content-Type", "application/json")
+                code = getattr(resp, "status", None) or resp.getcode() or 200
+            self.send_response(int(code))
+            self.send_header("Content-Type", out_type)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+        except urllib.error.HTTPError as exc:
+            raw = exc.read() if hasattr(exc, "read") else b""
+            self.send_response(int(exc.code or 502))
+            self.send_header("Content-Type", exc.headers.get("Content-Type", "application/json") if exc.headers else "application/json")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            if raw:
+                self.wfile.write(raw)
+        except Exception as exc:
+            return self._json(502, {"error": str(exc), "url": url})
+
+    def _ws_proxy_fenix_graphql(self):
+        """Tunnel the EFB GraphQL websocket to Fenix :8083 (subscriptions)."""
+        key = self.headers.get("Sec-WebSocket-Key")
+        if not key:
+            self.send_error(400, "Missing Sec-WebSocket-Key")
+            return
+        accept = _ws_accept_key(key)
+        upstream = None
+        try:
+            upstream = socket.create_connection(("127.0.0.1", 8083), 8.0)
+            upstream.settimeout(30.0)
+            path = self.path or "/graphql"
+            req = (
+                "GET %s HTTP/1.1\r\n"
+                "Host: 127.0.0.1:8083\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                "Sec-WebSocket-Key: %s\r\n"
+                "Sec-WebSocket-Version: 13\r\n"
+            ) % (path, key)
+            proto = self.headers.get("Sec-WebSocket-Protocol")
+            if proto:
+                req += "Sec-WebSocket-Protocol: %s\r\n" % proto
+            req += "\r\n"
+            upstream.sendall(req.encode("ascii"))
+            # Read upstream handshake
+            buf = b""
+            while b"\r\n\r\n" not in buf and len(buf) < 8192:
+                chunk = upstream.recv(1024)
+                if not chunk:
+                    break
+                buf += chunk
+            head = buf.split(b"\r\n\r\n", 1)[0].decode("latin1", "replace")
+            if "101" not in head.split("\r\n", 1)[0]:
+                self.send_error(502, "Fenix GraphQL websocket refused")
+                return
+            self.send_response(101, "Switching Protocols")
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", accept)
+            if proto:
+                self.send_header("Sec-WebSocket-Protocol", proto.split(",")[0].strip())
+            self.end_headers()
+            client = self.connection
+            client.settimeout(30.0)
+            upstream.setblocking(False)
+            client.setblocking(False)
+            # leftover after headers from upstream handshake
+            leftover = buf.split(b"\r\n\r\n", 1)[1] if b"\r\n\r\n" in buf else b""
+            if leftover:
+                client.sendall(leftover)
+            while True:
+                r, _, x = select.select([client, upstream], [], [client, upstream], 30.0)
+                if x:
+                    break
+                if not r:
+                    continue
+                if client in r:
+                    data = client.recv(65536)
+                    if not data:
+                        break
+                    upstream.sendall(data)
+                if upstream in r:
+                    data = upstream.recv(65536)
+                    if not data:
+                        break
+                    client.sendall(data)
+        except Exception:
+            try:
+                self.send_error(502, "Fenix GraphQL websocket failed")
+            except Exception:
+                pass
+        finally:
+            try:
+                if upstream is not None:
+                    upstream.close()
+            except Exception:
+                pass
+
     def do_GET(self):
         parsed = urlparse(self.path)
         try:
             query = ("?" + parsed.query) if parsed.query else ""
+            # EFB live data: GraphQL (+ websocket) and /fenix/* API must hit Fenix :8083.
+            if parsed.path == "/graphql" or parsed.path.startswith("/graphql"):
+                if (self.headers.get("Upgrade") or "").lower() == "websocket":
+                    return self._ws_proxy_fenix_graphql()
+                return self._proxy_fenix_gateway(self.path, method="GET")
             # /efb/index.html leaves Angular on an unknown route and the tablet stays black.
             if parsed.path in ("/efb", "/efb/index.html"):
                 self.send_response(302)
@@ -8539,25 +10070,37 @@ class Handler(SimpleHTTPRequestHandler):
                 self.end_headers()
                 return
             if parsed.path == "/efb/":
-                return self._efb_index()
+                from urllib.parse import parse_qs
+                qs = parse_qs(parsed.query or "")
+                fo = str((qs.get("fo") or [""])[0]).lower() in ("1", "true", "fo", "yes")
+                return self._efb_index(fo=fo)
             if parsed.path.startswith("/efb/"):
                 rel = parsed.path[len("/efb/"):]
                 root = (TOOLS / "efb").resolve()
                 local = (root / rel).resolve()
                 inside = root == local or root in local.parents
-                if inside and local.is_file():
-                    pass
+                if inside and local.is_file() and local.suffix.lower() not in (".js", ".mjs"):
+                    return self._serve_file(local)
                 elif "." in rel.rsplit("/", 1)[-1]:
                     return self._proxy_fenix_efb("/" + rel + query)
                 else:
-                    return self._efb_index()
+                    from urllib.parse import parse_qs
+                    qs = parse_qs(parsed.query or "")
+                    fo = str((qs.get("fo") or [""])[0]).lower() in ("1", "true", "fo", "yes")
+                    return self._efb_index(fo=fo)
             if parsed.path.startswith("/assets/"):
                 return self._proxy_fenix_efb(self.path)
             if parsed.path == "/ws/live" or parsed.path.startswith("/ws/live"):
                 return self._ws_live(parsed)
             if parsed.path.startswith("/api/"):
                 return self._api(parsed)
-            if parsed.path == "/fenix" or parsed.path.startswith("/fenix/"):
+            if parsed.path.startswith("/fenix/"):
+                # Prefer the live Fenix EFB gateway (simbrief etc.). Fall back to local HTML.
+                try:
+                    return self._proxy_fenix_gateway(self.path, method="GET")
+                except Exception:
+                    return self._fenix(parsed.path)
+            if parsed.path == "/fenix":
                 return self._fenix(parsed.path)
             # Reference photos the desktop displays still request.
             if parsed.path.startswith("/Pages/VCockpit/Instruments/MyOwnA320/"):
@@ -8698,6 +10241,11 @@ class Handler(SimpleHTTPRequestHandler):
 
         if path == "/api/live/status":
             snap = snapshot_live()
+            stamp_path = Path(__file__).resolve().parents[1] / "launcher" / "build_stamp.txt"
+            try:
+                build = stamp_path.read_text(encoding="utf-8").strip()
+            except Exception:
+                build = ""
             return self._json(200, {
                 "ok": True,
                 "connected": snap.get("connected"),
@@ -8707,10 +10255,17 @@ class Handler(SimpleHTTPRequestHandler):
                 "error": snap.get("error", ""),
                 "clients": len(_ws_clients),
                 "lan": [f"http://{ip}:{PORT}" for ip in _lan_ipv4()],
+                "build": build,
             })
 
         if path == "/api/traffic/network":
             return self._json(200, _net_status_now())
+        if path == "/api/dcdu":
+            return self._json(200, _dcdu_public())
+        if path == "/api/vraas":
+            return self._json(200, _vraas_public())
+        if path == "/api/net/clients":
+            return self._json(200, _net_clients_public())
         if path == "/api/live/state":
             return self._json(200, snapshot_live(qs.get("aircraft", [None])[0]))
 
@@ -9549,9 +11104,21 @@ def _fetch_ivao(olat: float, olon: float) -> list:
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except Exception:
+            pass
     global _STREAMER
     _repair_stdio()
-    # Fix accidental walrus leftover if any — ensure clean start
+    # The port has to answer before SimConnect and the nav database.
+    # Displays open with the Main and must not land on a missing page.
+    try:
+        httpd = PreviewHTTPServer((BIND_HOST, PORT), Handler)
+    except OSError as exc:
+        print("Port %s ist schon belegt (%s)." % (PORT, exc))
+        return
+    threading.Thread(target=httpd.serve_forever, name="preview-http", daemon=True).start()
     if not AIRAC_DB.exists():
         print("AIRAC DB missing — running setup_airac.py ...")
         import setup_airac
@@ -9571,19 +11138,15 @@ def main():
     network = NetworkPoller()
     _NET_POLLER = network
     network.start()
+    global _DCDU_POLLER
+    _dcdu_load()
+    dcdu_link = DcduPoller()
+    _DCDU_POLLER = dcdu_link
+    dcdu_link.start()
+    clients = ClientWatch()
+    clients.start()
     fp_poller = FenixFlightPlanPoller()
     fp_poller.start()
-    try:
-        httpd = PreviewHTTPServer((BIND_HOST, PORT), Handler)
-    except OSError as exc:
-        print("Port %s ist schon belegt (%s)." % (PORT, exc))
-        fp_poller.stop()
-        traffic.stop()
-        facilities.stop()
-        weather.stop()
-        network.stop()
-        streamer.stop()
-        return
     lan_ip = ""
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -9600,15 +11163,25 @@ def main():
     ))
     print(f"AIRAC: {AIRAC_DB} exists={AIRAC_DB.exists()}")
     print("SimConnect live: /ws/live + /api/live/status (auto-reconnect)")
-    print("Fenix FP: GraphQL :8083 aircraft.fms.route → ND magenta")
+    print("Fenix FP: GraphQL :8083 aircraft.fms.route -> ND magenta")
     try:
-        httpd.serve_forever()
+        import runway_live
+        runway_live.start_load(TOOLS / "server" / "runways.json")
+    except Exception as exc:
+        print("runways.json:", exc, flush=True)
+    try:
+        while True:
+            time.sleep(1.0)
+    except KeyboardInterrupt:
+        httpd.shutdown()
     finally:
         fp_poller.stop()
         traffic.stop()
         facilities.stop()
         weather.stop()
         network.stop()
+        dcdu_link.stop()
+        clients.stop()
         streamer.stop()
 
 

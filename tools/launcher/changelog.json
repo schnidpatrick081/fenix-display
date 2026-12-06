@@ -1,6 +1,322 @@
 {
   "entries": [
     {
+      "version": "0.2.26",
+      "date": "2026-12-06",
+      "items": {
+        "de": [
+          "Setup und Update starten den Server aus der installierten Datei. Ein alter Server auf Port 8765 wird ersetzt.",
+          "GPU an und Fenix auf Ready schaltet die Displays ein. Die grüne AVAIL-Lampe allein lässt sie dunkel."
+        ],
+        "en": [
+          "Setup and update start the server from the installed file. An older server on port 8765 is replaced.",
+          "GPU on and Fenix on Ready turns the displays on. The green AVAIL light alone keeps them dark."
+        ]
+      }
+    },
+    {
+      "version": "0.2.25",
+      "date": "2026-12-06",
+      "items": {
+        "de": [
+          "GPU an und Fenix auf Ready schaltet die Displays ein. Die grüne AVAIL-Lampe allein lässt sie dunkel.",
+          "QNH folgt dem EFIS. STD nur, wenn STD gezogen ist.",
+          "Die FMA zeigt 1 FD 2, A/THR blau und die V/S-Zahl blau. CHECK SPEED MODE sitzt unten mittig.",
+          "Die grünen FD-Kreuze bleiben stehen, wenn der Heading-Knopf gedreht wird."
+        ],
+        "en": [
+          "GPU on and Fenix on Ready turns the displays on. The green AVAIL light alone keeps them dark.",
+          "QNH follows the EFIS. STD only when STD is pulled.",
+          "The FMA shows 1 FD 2, A/THR in blue and the V/S value in blue. CHECK SPEED MODE sits centered on the bottom line.",
+          "The green FD crosses stay put when the heading knob is turned."
+        ]
+      }
+    },
+    {
+      "version": "0.2.24",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "Ein neuer Flug wirft den alten IRS-Stand sofort ab. Kurs und ND gehen auf die Flaggen. Die ISIS behält ATT, bis 90 Sekunden um sind.",
+          "Die WHEEL-Seite bleibt nicht mehr auf dem nächsten Flug hängen."
+        ],
+        "en": [
+          "A new flight drops the old IRS state at once. Heading and the ND go to the flags. The ISIS keeps ATT until 90 seconds are up.",
+          "The WHEEL page no longer stays on the next flight."
+        ]
+      }
+    },
+    {
+      "version": "0.2.23",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "Die untere ECAM-Seite folgt Fenix von selbst: APU beim Start, Triebwerk beim Anlassen, danach das Fahrwerk.",
+          "Ein neueres Update zeigt die Meldung und startet das Programm neu."
+        ],
+        "en": [
+          "The lower ECAM page follows Fenix on its own: APU during start, engine while cranking, then the wheel page.",
+          "A newer update shows the message and restarts the program."
+        ]
+      }
+    },
+    {
+      "version": "0.2.22",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "Die Displays bleiben nicht mehr schwarz, wenn der Server grün ist und Fenix läuft. Batterie, EXT, APU oder ein leuchtendes Display schalten die Scheiben ein.",
+          "Der Horizont kommt nach einer Minute, Kurs und ND erst wenn Fenix IR ALIGNED zeigt. Die EWD-Minuten folgen der Fenix-Zeile."
+        ],
+        "en": [
+          "The displays no longer stay black when the server is green and Fenix is running. Battery, EXT, APU or a lit display turns the screens on.",
+          "Attitude comes up after one minute. Heading and the ND wait until Fenix shows IR ALIGNED. The EWD minutes follow the Fenix line."
+        ]
+      }
+    },
+    {
+      "version": "0.2.21",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "Das Update startet das Programm nicht mehr ein zweites Mal. Das schwarze Fenster war der Absturz."
+        ],
+        "en": [
+          "The update no longer starts the program a second time. The black window was the crash."
+        ]
+      }
+    },
+    {
+      "version": "0.2.20",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "Das Update schreibt die Dateien ohne das zweite Fenster. Das Fenster war der Absturz."
+        ],
+        "en": [
+          "The update writes the files without the second window. That window was the crash."
+        ]
+      }
+    },
+    {
+      "version": "0.2.19",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "Das Update kommt nur von GitHub und läuft auf jedem PC gleich durch. Port und Server spielen dabei keine Rolle."
+        ],
+        "en": [
+          "The update comes only from GitHub and completes the same way on every PC. The port and the server are not involved."
+        ]
+      }
+    },
+    {
+      "version": "0.2.18",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "Das Update lädt auf jedem PC. Es braucht keine Anmeldung und keinen Simulator."
+        ],
+        "en": [
+          "The update downloads on every PC. It needs no login and no simulator."
+        ]
+      }
+    },
+    {
+      "version": "0.2.17",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "Jeder PC findet den Simulator im Netz selbst. Die Displays bleiben nicht mehr auf dem eigenen leeren Server."
+        ],
+        "en": [
+          "Every PC finds the simulator on the network by itself. The displays no longer stay on their own empty server."
+        ]
+      }
+    },
+    {
+      "version": "0.2.16",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "Nach dem Schliessen merkt sich der Self-Test den Zustand. EXT schon an startet keinen Test.",
+          "Die Main startet den Server wieder mit. Das Update schreibt alle Dateien, auch wenn die Main gerade geschlossen wird."
+        ],
+        "en": [
+          "After closing, the self-test remembers the state. EXT already on does not start a test.",
+          "The main window starts the server again. The update writes every file while the main window closes."
+        ]
+      }
+    },
+    {
+      "version": "0.2.15",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "Self-Test merkt sich den Zustand. Nach dem Schliessen startet er nicht, wenn EXT schon an ist.",
+          "Das Update stürzt nicht mehr ab. Die Prüfung läuft auf jedem PC."
+        ],
+        "en": [
+          "The self-test remembers the state. After closing it does not start when EXT is already on.",
+          "The update no longer crashes. The check runs on every PC."
+        ]
+      }
+    },
+    {
+      "version": "0.2.14",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "PFD FO: hPa und inHg folgen dem FO-Knopf wie auf der Captain-Seite.",
+          "PFD FO: die Höhe dreht mit dem FO-QNH, und STD schaltet wie auf der Captain-Seite."
+        ],
+        "en": [
+          "PFD FO: hPa and inHg follow the FO knob the same way as on the captain side.",
+          "PFD FO: altitude moves with the FO QNH, and STD switches like the captain side."
+        ]
+      }
+    },
+    {
+      "version": "0.2.13",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "Ein anderer PC zeigt die Displays vom Sim-PC. Die Fenster öffnen auf die eingetragene Adresse.",
+          "Der Server findet die SimConnect-Bibliothek selbst, die Displays bekommen Flugdaten."
+        ],
+        "en": [
+          "Another PC shows the displays from the sim PC. The windows open on the address that was entered.",
+          "The server finds the SimConnect library itself, so the displays receive flight data."
+        ]
+      }
+    },
+    {
+      "version": "0.2.12",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "Im Reiter Displays steht unten mittig der Button Spenden / Donate mit dem Logo."
+        ],
+        "en": [
+          "The Displays tab has the Spenden / Donate button with the logo, centered at the bottom."
+        ]
+      }
+    },
+    {
+      "version": "0.2.11",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "Das PFD füllt das Fenster, auch wenn die Größe geändert wird.",
+          "Self-Test startet nicht, wenn EXT Power schon an ist.",
+          "Die SimConnect-Bibliothek liegt im Programm, die Displays gehen an."
+        ],
+        "en": [
+          "The PFD fills the window, including after a resize.",
+          "Self-test does not start when EXT power is already on.",
+          "The SimConnect library is in the program, so the displays come on."
+        ]
+      }
+    },
+    {
+      "version": "0.2.10",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "Das Installationsfenster hat einen Ladebalken und das Logo.",
+          "Die Dateizahl ist die Zahl der geschriebenen Dateien.",
+          "Das Fenster bleibt offen, bis OK gedrückt wird."
+        ],
+        "en": [
+          "The install window has a progress bar and the logo.",
+          "The file count is the number of files written.",
+          "The window stays open until OK is pressed."
+        ]
+      }
+    },
+    {
+      "version": "0.2.9",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "Das Update schließt die Main und jedes Fenster.",
+          "Die Installation läuft in einem eigenen Fenster und schreibt alle Dateien.",
+          "OK startet A320 Display, wenn die Installation fertig ist.",
+          "Am EFB gibt es Schließen, und Alt+F4 geht auch ohne Titelleiste."
+        ],
+        "en": [
+          "The update closes the main window and every display.",
+          "Installation runs in its own window and writes every file.",
+          "OK starts A320 Display when the installation is finished.",
+          "The EFB has a close button, and Alt+F4 works without a title bar."
+        ]
+      }
+    },
+    {
+      "version": "0.2.8",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "Self-Test merkt sich, dass EXT Power schon ON ist, und startet dann nicht noch einmal.",
+          "Die Main öffnet sofort. Der Server startet daneben.",
+          "VRAAS bleibt aus.",
+          "Der innere Rahmen im PFD ist aus dem Bild heraus."
+        ],
+        "en": [
+          "Self-test remembers that EXT power is already ON and does not start again.",
+          "The main window opens at once. The server starts beside it.",
+          "VRAAS stays off.",
+          "The inner PFD frame is out of the picture."
+        ]
+      }
+    },
+    {
+      "version": "0.2.7",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "Jedes Fenster zeigt das Logo.",
+          "Die Verknüpfung auf dem Desktop heißt A320 Display.",
+          "Die Warnung zum temporären Ordner nach dem Update kommt nicht mehr."
+        ],
+        "en": [
+          "Every window shows the logo.",
+          "The desktop shortcut is named A320 Display.",
+          "The temporary-folder warning after an update no longer appears."
+        ]
+      }
+    },
+    {
+      "version": "0.2.6",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "Die Main startet den Server sofort. Der Port ist da, bevor die Fenster aufgehen.",
+          "PFD ohne inneren Rahmen.",
+          "VRAAS bleibt aus, bis es später freigegeben wird.",
+          "Bei EXT Power ON folgt das PFD dem Fenix über den Server."
+        ],
+        "en": [
+          "The main window starts the server at once. The port is up before the displays open.",
+          "PFD has no inner frame.",
+          "VRAAS stays off until it is released later.",
+          "With EXT power ON, the PFD follows Fenix through the server."
+        ]
+      }
+    },
+    {
+      "version": "0.2.5",
+      "date": "2026-12-05",
+      "items": {
+        "de": [
+          "Self-Test schaltet beim Einschalten sofort auf ON."
+        ],
+        "en": [
+          "Self-test switches to ON the moment power comes on."
+        ]
+      }
+    },
+    {
       "version": "0.2.4",
       "date": "2026-12-04",
       "items": {

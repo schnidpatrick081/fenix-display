@@ -1,0 +1,5 @@
+A320 Display sets up the cockpit windows for this Windows user.
+
+The desktop shortcut is named Fenix Display. The main window starts the server and opens PFD, ND, ECAM, ISIS, DCDU and VRAAS.
+
+Window positions already saved on this PC stay in place.

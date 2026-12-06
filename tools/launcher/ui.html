@@ -12,6 +12,7 @@
   .pop{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:20}
   .pop.show{display:flex}
   .pop .card{width:min(460px,calc(100% - 36px));background:#171c22;border:1px solid #2c3640;border-radius:12px;padding:16px}
+  #popHelp .card{width:min(520px,calc(100% - 28px));max-height:calc(100% - 28px);overflow:auto}
   #popUpdate .card{width:min(900px,calc(100% - 28px));max-height:calc(100% - 28px);padding:22px;font-size:16px}
   #popUpdate p,#popUpdate li{font-size:16px;line-height:1.45}
   #popUpdate .loglist{max-height:560px}
@@ -38,8 +39,11 @@
   .tabs{display:flex;gap:6px}
   .tabs button{flex:1}
   .tabs button.on{background:#1d3a24;border-color:#3d7a4a;color:#9dffb0}
-  #netMsfs.on,#netVatsim.on,#netIvao.on{background:#1d3a24;border-color:#3d7a4a;color:#9dffb0}
-  .page{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto}
+  #netMsfs.on,#netVatsim.on,#netIvao.on,#dcduVatsim.on,#dcduIvao.on{background:#1d3a24;border-color:#3d7a4a;color:#9dffb0}
+  .page{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto;flex:1}
+  .donate-row{margin-top:auto;display:flex;justify-content:center;padding-top:8px}
+  button.donate{display:inline-flex;align-items:center;gap:8px;background:#3ee0ff;color:#041016;border:0;border-radius:999px;padding:8px 16px 8px 8px}
+  button.donate img{width:28px;height:28px;border-radius:8px;display:block}
   .seat{background:#151b28;border:1px solid #2a3348;border-radius:6px;padding:8px 10px}
   .seat .head{display:flex;align-items:center;justify-content:space-between;font-weight:700}
   .dot{width:10px;height:10px;border-radius:50%;display:inline-block;margin-right:6px;background:#a33}
@@ -58,36 +62,82 @@
 <div class="wrap">
   <div>
     <h1>Fenix Display</h1>
-		<div class="sub"><span data-i18n="tagline">Desktop-Fenster über :8765 · Host/Client · Position/Zoom lokal gespeichert</span><br><span id="verLabel">Version 0.2.3</span></div>
+		<div class="sub"><span data-i18n="tagline">Desktop-Fenster über :8765 · Host/Client · Position/Zoom lokal gespeichert</span><br><span id="verLabel">Version 0.2.26</span></div>
   </div>
   <div class="tabs">
     <button type="button" id="tabDisplays" class="on" data-i18n="tabDisplays">Displays</button>
+    <button type="button" id="tabDcdu" data-i18n="tabDcdu">DCDU</button>
+    <button type="button" id="tabFo" data-i18n="tabFo">First Officer</button>
+    <button type="button" id="tabVraas" data-i18n="tabVraas">VRAAS</button>
+    <button type="button" id="tabChrome" data-i18n="tabChrome">Titelleiste</button>
     <button type="button" id="tabLink" data-i18n="tabLink">Verbindung</button>
   </div>
   <div class="page" id="pageDisplays">
   <div class="grid" id="checks"></div>
   <label class="chk"><input type="checkbox" id="autoStart"/> <span data-i18n="autoStart">Beim Start automatisch öffnen</span></label>
-  <label class="chk"><input type="checkbox" id="showChrome"/> <span data-i18n="showChrome">Windows-Menü / Titelleiste anzeigen (alle Displays)</span></label>
-  <div class="row">
-    <label>Live
-      <select id="liveMode">
-        <option value="live_fenix" selected>Fenix LIVE</option>
-      </select>
-    </label>
-    <button class="primary" id="btnStart" data-i18n="btnStart">Auswahl starten</button>
-    <button id="btnAll" data-i18n="btnAll">Alle</button>
-    <button id="btnSave" data-i18n="btnSave">Speichern</button>
-    <button id="btnClose" data-i18n="btnClose">Fenster schließen</button>
-    <button id="btnUpdate" data-i18n="checkUpdate">Auf Updates prüfen</button>
+  <div class="hint" data-i18n="suitHint">Suit: PFD · ND · Upper ECAM · Lower ECAM · ISIS · EFB Captain. Die Fenstergröße ist die Displaygröße.</div>
+  <div class="donate-row">
+    <button type="button" id="btnDonate" class="donate">
+      <img src="logo.png" width="28" height="28" alt=""/>
+      <span>Spenden / Donate</span>
+    </button>
   </div>
-  <div class="hint" data-i18n="suitHint">Suit: PFD · ND · Upper ECAM · Lower ECAM · PFD FO · ND FO · ISIS · EFB Captain. Ctrl+Mausrad = Zoom.</div>
+  </div>
+  <div class="page" id="pageChrome" style="display:none">
+    <label class="chk"><input type="checkbox" id="showChrome"/> <span data-i18n="showChrome">Windows-Menü / Titelleiste anzeigen (alle Displays)</span></label>
+    <div class="hint" data-i18n="chromeHint">Nur die Display-Fenster. Die Main behält immer ihre eigene Menüleiste. Größe und DCDU-Inhalt bleiben beim Umschalten erhalten.</div>
+  </div>
+  <div class="page" id="pageVraas" style="display:none">
+    <label class="chk"><input type="checkbox" id="vraasActive"/> <span data-i18n="vraasActive">VRAAS on</span></label>
+    <div class="hint" data-i18n="vraasHint">Callouts sit on the ND banner and, when that window is open, on ND FO. There is no separate VRAAS window.</div>
+    <div class="hint" data-i18n="vraasPhaseHint">Phases: STANDBY · APPROACHING RWY · ON RWY · REM DIST. STANDBY leaves the ND clear.</div>
+    <div class="row">
+      <button type="button" id="btnVraasTest" class="primary" data-i18n="vraasTest">Test callout</button>
+      <span class="hint" id="vraasStatus"></span>
+    </div>
+  </div>
+  <div class="page" id="pageDcdu" style="display:none">
+    <div class="grid" id="checksDcdu"></div>
+    <div class="hint" data-i18n="dcduHint">Haken an öffnet das DCDU. Netz und Hoppie-Anmeldung unten verbinden die Meldungen. Ohne Anmeldung bleibt der Schirm auf COM NOT AVAIL.</div>
+    <div class="row">
+      <span data-i18n="dcduNetLabel">DCDU-Netz</span>
+      <button type="button" id="dcduVatsim" data-dcdu-net="vatsim">VATSIM</button>
+      <button type="button" id="dcduIvao" data-dcdu-net="ivao">IVAO</button>
+    </div>
+    <div class="hint" data-i18n="dcduNetHint">Wählen Sie VATSIM oder IVAO. Die Meldungen laufen über Hoppie. Das ist getrennt vom Online-Verkehr unter Verbindung.</div>
+    <div class="row" style="width:100%">
+      <label style="flex:1"><span data-i18n="dcduCallsign">Callsign (nicht von Hoppie)</span>
+        <input id="dcduCallsign" type="text" maxlength="7" autocomplete="off" style="width:100%;min-width:120px" placeholder="z. B. DLH123"/>
+      </label>
+      <label style="flex:1"><span data-i18n="dcduLogon">Hoppie-Anmeldecode</span>
+        <input id="dcduLogon" type="password" maxlength="32" autocomplete="off" style="width:100%;min-width:140px" placeholder="••••••"/>
+      </label>
+    </div>
+    <div class="row">
+      <button type="button" id="btnDcduSave" class="primary" data-i18n="dcduSave">Anmeldung speichern</button>
+      <button type="button" id="btnDcduCheck" data-i18n="dcduCheck">Verbindung prüfen</button>
+      <button type="button" id="btnDcduTest" data-i18n="dcduTest">Testmeldung</button>
+      <span class="hint" id="dcduStatus"></span>
+    </div>
+    <div class="hint" data-i18n="dcduHoppieHint">Bei Hoppie gibt es nur E-Mail und Anmeldecode — kein Callsign. Den Code von hoppie.nl hier eintragen. Das Callsign tippst du selbst (wie im Flugplan). „Verbindung prüfen“ fragt Hoppie sofort. „Testmeldung“ zeigt eine Beispiel-CPDLC auf dem DCDU ohne ATC.</div>
+  </div>
+  <div class="page" id="pageFo" style="display:none">
+    <div class="grid" id="checksFo"></div>
+    <div class="hint" data-i18n="foHint">Rechte Seite: PFD und ND des First Officer.</div>
   </div>
   <div class="page" id="pageLink" style="display:none">
+    <div class="seat" id="serverCard">
+      <div class="head">
+        <span><span class="dot" id="serverDot"></span><span data-i18n="serverName">Fenix Display Server</span></span>
+        <span class="hint" id="serverStateLabel">nicht aktiv</span>
+      </div>
+    </div>
+    <div class="hint" data-i18n="serverExplain">Das ist der Live-Server von Fenix Display. Er liest die Flugzeugdaten aus Fenix und MSFS und gibt sie an PFD, ND, ECAM, ISIS und die übrigen Displays weiter. Port 8765 ist diese Verbindung. Andere Rechner im WLAN tragen die Adresse dieses Sim-PCs ein und kommen über denselben Port herein. Grün heißt, der Server antwortet. Rot heißt, er ist aus und die Displays bekommen keine Daten.</div>
     <div class="hint" data-i18n="linkHint">Sim-PC ist diese Main. Captain und FO wählen ihren Platz und tragen hier die Adresse des Sim-PCs ein. Grün = das Fenster hängt an der Main. Rot = nicht gekoppelt.</div>
-    <div class="row" style="width:100%">
+  <div class="row" style="width:100%">
       <label style="flex:1"><span data-i18n="server">Server</span>
-        <input id="serverUrl" type="text" style="width:100%;min-width:220px" placeholder="http://127.0.0.1:8765"/>
-      </label>
+      <input id="serverUrl" type="text" style="width:100%;min-width:220px" placeholder="http://127.0.0.1:8765"/>
+    </label>
     </div>
     <div class="row">
       <button id="btnServer" data-i18n="btnServer">Server starten</button>
@@ -105,15 +155,29 @@
     </div>
     <div class="row">
       <span data-i18n="netLabel">Online-Verkehr</span>
-      <button type="button" id="netMsfs" data-i18n="netMsfs">MSFS Verkehr</button>
-      <button type="button" id="netVatsim">VATSIM</button>
-      <button type="button" id="netIvao">IVAO</button>
+      <button type="button" id="netMsfs" data-net="msfs" data-i18n="netMsfs">MSFS Verkehr</button>
+      <button type="button" id="netVatsim" data-net="vatsim">VATSIM</button>
+      <button type="button" id="netIvao" data-net="ivao">IVAO</button>
     </div>
-    <div class="hint" id="netHint" data-i18n="netHint">MSFS Verkehr zeigt die Flugzeuge aus dem Simulator. VATSIM oder IVAO zeichnet die Flugzeuge dieses Netzes in der Nähe dazu. Ein Flugzeug, das schon im Simulator steht, wird nicht zweimal gezeichnet.</div>
+    <div class="hint" id="netHint" data-i18n="netHint">MSFS Verkehr zeigt die Flugzeuge aus dem Simulator. VATSIM oder IVAO zeichnet die Flugzeuge dieses Netzes in der Nähe dazu. Ein Flugzeug, das schon im Simulator steht, wird nicht zweimal gezeichnet. Das schaltet das DCDU nicht um.</div>
+    <div id="netClients" style="display:flex;flex-direction:column;gap:8px"></div>
+    <div class="hint" data-i18n="clientHint">Grün heißt, das Programm ist offen. Die Meldungen gehen dann auf das DCDU. Der Online-Verkehr bleibt die Auswahl darüber.</div>
     <div id="linkList" style="display:flex;flex-direction:column;gap:8px"></div>
   </div>
+  <div class="row">
+    <label>Live
+      <select id="liveMode">
+        <option value="live_fenix" selected>Fenix LIVE</option>
+      </select>
+    </label>
+    <button class="primary" id="btnStart" data-i18n="btnStart">Auswahl starten</button>
+    <button id="btnAll" data-i18n="btnAll">Alle</button>
+    <button id="btnSave" data-i18n="btnSave">Speichern</button>
+    <button id="btnClose" data-i18n="btnClose">Fenster schließen</button>
+    <button id="btnUpdate" data-i18n="checkUpdate">Auf Updates prüfen</button>
+  </div>
   <div class="status" id="status"></div>
-	</div>
+</div>
 	<div class="pop" id="popSettings">
 		<div class="card">
 			<h2 data-i18n="menuSettings">Einstellungen</h2>
@@ -150,28 +214,61 @@
 			<div id="paneChangelog" class="loglist" style="display:none"></div>
 			<div style="margin-top:12px"><button type="button" class="ghost" data-close="popUpdate" data-i18n="close">Schließen</button></div>
 		</div>
-	</div>
-	<script>
+</div>
+<script>
 const I18N = {
   de: {
     menuSettings: "Einstellungen", menuHelp: "Hilfe", menuUpdate: "Update",
     tagline: "Desktop-Fenster über :8765 · Host/Client · Position/Zoom lokal gespeichert",
-    tabDisplays: "Displays", tabLink: "Verbindung",
+    tabDisplays: "Displays", tabDcdu: "DCDU", tabFo: "First Officer", tabVraas: "VRAAS", tabChrome: "Titelleiste", tabLink: "Verbindung",
+    chromeHint: "Nur die Display-Fenster. Die Main behält immer ihre eigene Menüleiste. Größe und DCDU-Inhalt bleiben beim Umschalten erhalten.",
+    vraasActive: "VRAAS on",
+    vraasHint: "Callouts sit on the ND banner and, when that window is open, on ND FO. There is no separate VRAAS window.",
+    vraasTest: "Test callout",
+    vraasPhaseHint: "Phases: STANDBY · APPROACHING RWY · ON RWY · REM DIST. STANDBY leaves the ND clear.",
+    vraasTestOk: "VRAAS test callout fired",
+    vraasTestFail: "VRAAS test failed",
+    dcduHint: "Haken an öffnet DCDU Captain und/oder DCDU FO. Netz und Hoppie-Anmeldung unten verbinden die Meldungen. Ohne Anmeldung bleibt der Schirm auf COM NOT AVAIL.",
+    dcduNetLabel: "DCDU-Netz",
+    dcduNetHint: "Wählen Sie VATSIM oder IVAO. Die Meldungen laufen über Hoppie. Das ist getrennt vom Online-Verkehr unter Verbindung.",
+    dcduCallsign: "Callsign (nicht von Hoppie)",
+    dcduLogon: "Hoppie-Anmeldecode",
+    dcduSave: "Anmeldung speichern",
+    dcduHoppieHint: "Hoppie hat kein Callsign — nur den Anmeldecode (nach der E-Mail-Registrierung auf hoppie.nl). Das Callsign tippst du selbst: dasselbe Flugrufzeichen wie in vPilot / Altitude / im Flugplan (z. B. DLH123).",
+    dcduSaved: "DCDU-Anmeldung gespeichert",
+    dcduNeed: "Noch offen: Callsign selbst tippen (wie im Flugplan) · Hoppie-Code · VATSIM oder IVAO",
+    dcduFail: "Anmeldung nicht übernommen",
+    dcduCheck: "Verbindung prüfen",
+    dcduTest: "Testmeldung",
+    dcduCheckOk: "Hoppie: Verbindung OK",
+    dcduCheckFail: "Hoppie: Verbindung fehlgeschlagen",
+    dcduTestOk: "Testmeldung auf dem DCDU",
+    dcduTestFail: "Testmeldung nicht möglich",
+    foHint: "Rechte Seite: PFD, ND und EFB des First Officer.",
     autoStart: "Beim Start automatisch öffnen",
     showChrome: "Windows-Menü / Titelleiste anzeigen (alle Displays)",
     server: "Server", btnStart: "Auswahl starten", btnServer: "Server starten",
     btnAll: "Alle", btnSave: "Speichern", btnClose: "Fenster schließen",
     btnPort: "Port 8765 freigeben", checkUpdate: "Auf Updates prüfen", close: "Schließen",
     lanHint: "Andere PCs tragen die Adresse dieses PCs ein.",
-    suitHint: "Suit: PFD · ND · Upper ECAM · Lower ECAM · PFD FO · ND FO · ISIS · EFB Captain. Ctrl+Mausrad = Zoom.",
+    serverName: "Fenix Display Server",
+    serverUp: "aktiv",
+    serverDown: "nicht aktiv",
+    serverExplain: "Das ist der Live-Server von Fenix Display. Er liest die Flugzeugdaten aus Fenix und MSFS und gibt sie an PFD, ND, ECAM, ISIS und die übrigen Displays weiter. Port 8765 ist diese Verbindung. Andere Rechner im WLAN tragen die Adresse dieses Sim-PCs ein und kommen über denselben Port herein. Grün heißt, der Server antwortet. Rot heißt, er ist aus und die Displays bekommen keine Daten.",
+    suitHint: "Suit: PFD · ND · Upper ECAM · Lower ECAM · ISIS · EFB Captain. Die Fenstergröße ist die Displaygröße.",
+    clientHint: "Grün heißt, das Programm ist offen. Die Meldungen gehen dann auf das DCDU. Der Online-Verkehr bleibt die Auswahl darüber.",
+    clientDcdu: "DCDU",
+    clientTx: "Übertragung",
+    clientNeedLogon: "Programm offen, Anmeldung fehlt",
+    clientClosed: "Programm nicht offen",
     linkHint: "Sim-PC ist diese Main. Captain und FO wählen ihren Platz und tragen hier die Adresse des Sim-PCs ein. Grün = das Fenster hängt an der Main. Rot = nicht gekoppelt.",
     netLabel: "Online-Verkehr", netMsfs: "MSFS Verkehr",
-    netHint: "MSFS Verkehr zeigt die Flugzeuge aus dem Simulator. VATSIM oder IVAO zeichnet die Flugzeuge dieses Netzes in der Nähe dazu. Ein Flugzeug, das schon im Simulator steht, wird nicht zweimal gezeichnet.",
+    netHint: "MSFS Verkehr zeigt die Flugzeuge aus dem Simulator. VATSIM oder IVAO zeichnet die Flugzeuge dieses Netzes in der Nähe dazu. Ein Flugzeug, das schon im Simulator steht, wird nicht zweimal gezeichnet. Das schaltet das DCDU nicht um.",
     netSaved: "Online-Verkehr: ", netFail: "Die Auswahl ist gespeichert. Der Server hat sie noch nicht übernommen.",
     thisPc: "Dieser PC", seatSim: "Sim-PC", langHint: "Sprache der Hauptseite.",
     tabHelpAbout: "Hilfe", tabHelpLink: "Verbindung",
-    helpBody: "Designed by feltypaede.\nKein Capture, kein Popout, kein Glassout.\nAlles selbst gezeichnet.\nDie Daten kommen nur über Port und Server von Fenix.",
-    helpLink: "Der Sim-PC startet den Server auf Port 8765. Die Hauptseite und die Displays auf diesem PC verbinden sich dort lokal.\nWeitere PCs öffnen Fenix Display, wählen im Reiter Verbindung Captain oder FO und tragen die Adresse des Sim-PCs ein.\nDie Displays lesen nur diese Verbindung. Grün: das Fenster hängt an der Hauptseite. Rot: nicht verbunden.",
+    helpBody: "Designed by feltypaede.\nKein Capture, kein Popout, kein Glassout.\nAlles selbst gezeichnet.\nDie Daten kommen nur über Port und Server von Fenix.\n\nSo richten Sie es ein:\n\n1. Auf dem Rechner mit dem Simulator die Hauptseite öffnen. Sie startet den Server. Er liest die Flugzeugdaten aus Fenix und MSFS und gibt sie an PFD, ND, ECAM, ISIS und die übrigen Displays weiter. Der Server läuft, solange diese Hauptseite offen ist.\n\n2. Das Setup gibt Port 8765 frei. Windows fragt dort einmal nach. Mit Ja bestätigen. Den Knopf in der Main braucht es danach nicht. Nur der Simulator-Rechner braucht diese Freigabe.\n\n3. Die Displays auf demselben Rechner verbinden sich von selbst. Dafür brauchen Sie den Port-Knopf nicht.\n\n4. Ein weiterer Rechner startet keinen eigenen Server und drückt den Port-Knopf nicht. Dort Fenix Display öffnen, auf Verbindung gehen und die Adresse des Simulator-Rechners eintragen. Die Adresse steht auf dem Simulator-Rechner unter Verbindung. Dort Captain oder First Officer wählen.\n\n5. Grün heißt, der Server antwortet. Rot heißt, er ist aus und die Displays bekommen keine Daten.",
+    helpLink: "Auf dem Simulator-Rechner startet die Hauptseite den Server auf Port 8765. Die Displays auf diesem Rechner verbinden sich dort lokal.\n\nDas Setup gibt Port 8765 frei und Windows fragt einmal nach. Mit Ja bestätigen. Den Knopf in der Main braucht es danach nicht. Nur der Simulator-Rechner braucht diese Freigabe.\n\nWeitere Rechner öffnen Fenix Display, gehen auf Verbindung und tragen die Adresse des Simulator-Rechners ein. Sie starten keinen eigenen Server und drücken den Port-Knopf nicht. Captain oder First Officer dort wählen.\n\nGrün heißt, der Server antwortet. Rot heißt, er ist aus und die Displays bekommen keine Daten.",
     tabUpdatePane: "Update", tabChangelog: "Änderungsprotokoll",
     versionLine: "Installierte Version {v}",
     updateHint: "Nach der Installation schließt die Hauptseite und startet mit der neuen Version neu.",
@@ -199,22 +296,55 @@ const I18N = {
   en: {
     menuSettings: "Settings", menuHelp: "Help", menuUpdate: "Update",
     tagline: "Desktop windows via :8765 · host/client · position and zoom saved on this PC",
-    tabDisplays: "Displays", tabLink: "Connection",
+    tabDisplays: "Displays", tabDcdu: "DCDU", tabFo: "First Officer", tabVraas: "VRAAS", tabChrome: "Title bar", tabLink: "Connection",
+    chromeHint: "Display windows only. The Main always keeps its own menu bar. Size and DCDU content stay when toggling.",
+    vraasActive: "VRAAS active",
+    vraasHint: "Callouts sit on the ND banner and, when that window is open, on ND FO. There is no separate VRAAS window.",
+    vraasTest: "Test callout",
+    vraasPhaseHint: "Phases: STANDBY · APPROACHING RWY · ON RWY · REM DIST. STANDBY leaves the ND clear.",
+    vraasTestOk: "VRAAS test callout fired",
+    vraasTestFail: "VRAAS test failed",
+    dcduHint: "Checked opens Captain and/or FO DCDU. Network and Hoppie logon below connect the messages. Without a logon the screen stays on COM NOT AVAIL.",
+    dcduNetLabel: "DCDU network",
+    dcduNetHint: "Choose VATSIM or IVAO. Messages run through Hoppie. This is separate from online traffic on Connection.",
+    dcduCallsign: "Callsign (not from Hoppie)",
+    dcduLogon: "Hoppie logon code",
+    dcduSave: "Save logon",
+    dcduHoppieHint: "Hoppie has no callsign — only the logon code (after email signup on hoppie.nl). Type the callsign yourself: the same flight callsign as in vPilot / Altitude / your flight plan (e.g. DLH123).",
+    dcduSaved: "DCDU logon saved",
+    dcduNeed: "Still needed: type callsign yourself (as in flight plan) · Hoppie code · VATSIM or IVAO",
+    dcduFail: "Logon was not accepted",
+    dcduCheck: "Check link",
+    dcduTest: "Test message",
+    dcduCheckOk: "Hoppie: link OK",
+    dcduCheckFail: "Hoppie: link failed",
+    dcduTestOk: "Test message on the DCDU",
+    dcduTestFail: "Test message failed",
+    foHint: "Right side: first officer PFD, ND and EFB.",
     autoStart: "Open automatically at start",
     showChrome: "Show the Windows title bar on every display",
     server: "Server", btnStart: "Start selection", btnServer: "Start server",
     btnAll: "All", btnSave: "Save", btnClose: "Close windows",
     btnPort: "Open port 8765", checkUpdate: "Check for updates", close: "Close",
     lanHint: "Other PCs use this PC's address.",
-    suitHint: "Suite: PFD · ND · Upper ECAM · Lower ECAM · PFD FO · ND FO · ISIS · EFB Captain. Ctrl+mouse wheel = zoom.",
+    serverName: "Fenix Display Server",
+    serverUp: "active",
+    serverDown: "not active",
+    serverExplain: "This is the Fenix Display live server. It reads the aircraft data from Fenix and MSFS and sends it to the PFD, ND, ECAM, ISIS and the other displays. Port 8765 is that connection. Other computers on the WLAN enter this sim PC's address and come in through the same port. Green means the server answers. Red means it is off and the displays get no data.",
+    suitHint: "Suite: PFD · ND · Upper ECAM · Lower ECAM · ISIS · EFB Captain. The window size is the display size.",
+    clientHint: "Green means the program is open. Those messages then go to the DCDU. Online traffic stays the choice above.",
+    clientDcdu: "DCDU",
+    clientTx: "link",
+    clientNeedLogon: "program open, logon missing",
+    clientClosed: "program not open",
     linkHint: "The sim PC is this main window. Captain and FO pick their seat and enter the sim PC address here. Green = the window is linked to the main. Red = not linked.",
     netLabel: "Online traffic", netMsfs: "MSFS traffic",
-    netHint: "MSFS traffic shows the aircraft from the simulator. VATSIM or IVAO adds that network's aircraft nearby. An aircraft already in the simulator is not drawn twice.",
+    netHint: "MSFS traffic shows the aircraft from the simulator. VATSIM or IVAO adds that network's aircraft nearby. An aircraft already in the simulator is not drawn twice. This does not switch the DCDU.",
     netSaved: "Online traffic: ", netFail: "The choice is saved. The server has not taken it yet.",
     thisPc: "This PC", seatSim: "Sim PC", langHint: "Language of the main window.",
     tabHelpAbout: "Help", tabHelpLink: "Connection",
-    helpBody: "Designed by feltypaede.\nNo capture, no popout, no glassout.\nEverything is drawn by us.\nData comes from Fenix only through the port and the server.",
-    helpLink: "The sim PC starts the server on port 8765. The main window and the displays on that PC connect there locally.\nOther PCs open Fenix Display, choose Captain or FO on the Connection tab, and enter the sim PC address.\nThe displays read only that connection. Green: the window is linked to the main. Red: not connected.",
+    helpBody: "Designed by feltypaede.\nNo capture, no popout, no glassout.\nEverything is drawn by us.\nData comes from Fenix only through the port and the server.\n\nHow to set it up:\n\n1. On the computer that runs the simulator, open the main window. It starts the server. The server reads the aircraft data from Fenix and MSFS and sends it to the PFD, ND, ECAM, ISIS and the other displays. The server runs while this main window stays open.\n\n2. Setup allows port 8765. Windows asks once there. Confirm with Yes. The button in the main window is not needed after that. Only the simulator computer needs this.\n\n3. The displays on that same computer connect on their own. They do not need the port button.\n\n4. Another computer does not start its own server and does not press the port button. Open Fenix Display there, go to Connection, and enter the simulator computer's address. That address is shown on the simulator computer under Connection. Choose Captain or First Officer there.\n\n5. Green means the server answers. Red means it is off and the displays get no data.",
+    helpLink: "On the simulator computer the main window starts the server on port 8765. The displays on that computer connect there locally.\n\nSetup allows port 8765 and Windows asks once. Confirm with Yes. The button in the main window is not needed after that. Only the simulator computer needs this.\n\nOther computers open Fenix Display, go to Connection, and enter the simulator computer's address. They do not start their own server and they do not press the port button. Choose Captain or First Officer there.\n\nGreen means the server answers. Red means it is off and the displays get no data.",
     tabUpdatePane: "Update", tabChangelog: "Changelog",
     versionLine: "Installed version {v}",
     updateHint: "After installation the main window closes and opens again on the new version.",
@@ -264,6 +394,7 @@ function setLang(lang) {
   LANG = lang === "en" ? "en" : "de";
   localStorage.setItem("fenixDisplayLang", LANG);
   applyLang();
+  refreshLinks();
 }
 function openPop(id) { document.getElementById(id).classList.add("show"); }
 function closePop(id) { document.getElementById(id).classList.remove("show"); }
@@ -284,7 +415,7 @@ function sizeMain(w, h) {
       window.pywebview.api.resize_main(w, h);
   } catch (e) {}
 }
-document.getElementById("menuUpdate").onclick = () => { openPop("popUpdate"); sizeMain(980, 820); loadChangelog(); };
+document.getElementById("menuUpdate").onclick = () => { openPop("popUpdate"); loadChangelog(); };
 function showUpdatePane(which) {
   const update = which === "update";
   document.getElementById("paneUpdate").style.display = update ? "block" : "none";
@@ -328,14 +459,16 @@ document.querySelectorAll("[data-close]").forEach((btn) => {
   btn.onclick = () => {
     const id = btn.getAttribute("data-close");
     closePop(id);
-    if (id === "popUpdate") sizeMain(560, 600);
   };
 });
 function sameVersion(a, b) {
   return String(a || "").replace(/^v/i, "") === String(b || "").replace(/^v/i, "");
 }
 async function loadVersion() {
-  let version = "0.2.3";
+  let version = "0.2.26";
+  const label = document.getElementById("verLabel");
+  if (label) label.textContent = "Version " + version;
+  window._appVersion = version;
   try {
     if (window.pywebview && window.pywebview.api && window.pywebview.api.get_app_info) {
       const info = await window.pywebview.api.get_app_info();
@@ -345,13 +478,21 @@ async function loadVersion() {
   try {
     if (window.pywebview && window.pywebview.api && window.pywebview.api.check_updates) {
       const r = await window.pywebview.api.check_updates();
+      if (r && r.ok && r.newer && r.latest && window.pywebview.api.apply_update) {
+        const box = document.getElementById("updateResult");
+        if (box) {
+          box.dataset.live = "1";
+          box.textContent = t("newer").replace("{v}", r.latest);
+        }
+        await window.pywebview.api.apply_update();
+        return;
+      }
       if (r && r.ok && r.latest && sameVersion(r.latest, r.current || version)) {
         version = String(r.latest).replace(/^v/i, "");
       }
     }
   } catch (e) {}
   window._appVersion = version;
-  const label = document.getElementById("verLabel");
   if (label) label.textContent = "Version " + version;
   applyLang();
 }
@@ -381,23 +522,32 @@ document.getElementById("btnCheckUpdate").onclick = async () => {
   }
 };
 applyLang();
-const DUS = [
+function fillChecks(boxId, list) {
+  const box = document.getElementById(boxId);
+  list.forEach(d => {
+    const lab = document.createElement("label");
+    lab.className = "chk";
+    lab.innerHTML = `<input type="checkbox" data-du="${d.id}" ${d.id === "dcdu" || d.id === "dcduf" || d.id === "efbf" || d.id === "vraas" ? "" : "checked"}/> ${d.label}`;
+    box.appendChild(lab);
+  });
+}
+fillChecks("checks", [
   {id:"pfd", label:"PFD"},
   {id:"nd", label:"ND"},
   {id:"ewd", label:"Upper ECAM"},
   {id:"sd", label:"Lower ECAM"},
-  {id:"pfdf", label:"PFD FO"},
-  {id:"ndf", label:"ND FO"},
   {id:"isis", label:"ISIS"},
   {id:"efbc", label:"EFB Captain"}
-];
-const checks = document.getElementById("checks");
-DUS.forEach(d => {
-  const lab = document.createElement("label");
-  lab.className = "chk";
-  lab.innerHTML = `<input type="checkbox" data-du="${d.id}" checked/> ${d.label}`;
-  checks.appendChild(lab);
-});
+]);
+fillChecks("checksDcdu", [
+  {id:"dcdu", label:"DCDU"},
+  {id:"dcduf", label:"DCDU FO"}
+]);
+fillChecks("checksFo", [
+  {id:"pfdf", label:"PFD FO"},
+  {id:"ndf", label:"ND FO"},
+  {id:"efbf", label:"EFB FO"}
+]);
 
 async function loadCfg() {
   if (!window.pywebview || !window.pywebview.api) return;
@@ -405,6 +555,9 @@ async function loadCfg() {
   if (!cfg) return;
   document.getElementById("autoStart").checked = !!cfg.autoStart;
   document.getElementById("showChrome").checked = cfg.showChrome !== false;
+  const vraasSlot = (cfg.popoutPresets && cfg.popoutPresets.vraas) || {};
+  const vraasActive = document.getElementById("vraasActive");
+  if (vraasActive) vraasActive.checked = false;
   document.getElementById("liveMode").value = cfg.liveMode || "live_fenix";
   document.getElementById("serverUrl").value = cfg.serverUrl || "http://127.0.0.1:8765";
   const seat = cfg.seat || "sim";
@@ -413,7 +566,7 @@ async function loadCfg() {
   paintNetwork(cfg.network || "msfs");
   const sel = new Set(cfg.selected || []);
   document.querySelectorAll("input[data-du]").forEach(cb => {
-    cb.checked = sel.size ? sel.has(cb.getAttribute("data-du")) : true;
+    cb.checked = sel.has(cb.getAttribute("data-du"));
   });
   document.getElementById("status").textContent = cfg.clientMode ? t("loadedClient") : t("loaded");
 }
@@ -464,11 +617,11 @@ async function onChromeToggle() {
   const liveMode = document.getElementById("liveMode").value;
   const autoStart = document.getElementById("autoStart").checked;
   await window.pywebview.api.save_selection(ids, autoStart, liveMode, show, serverUrlVal());
+  // recreate=false: in-place toggle — no crash, no size shrink, DCDU stays.
   if (window.pywebview.api.set_show_chrome) {
-    await window.pywebview.api.set_show_chrome(show, true);
-  } else if (ids.length) {
-    await window.pywebview.api.close_displays();
-    await window.pywebview.api.open_displays(ids, liveMode);
+    await window.pywebview.api.set_show_chrome(show, false);
+  } else if (window.pywebview.api.set_chrome) {
+    await window.pywebview.api.set_chrome(show, false);
   }
   document.getElementById("status").textContent = show ? t("chromeOn") : t("chromeOff");
 }
@@ -487,6 +640,13 @@ document.querySelectorAll("input[data-du]").forEach(cb => {
   cb.addEventListener("change", syncFromChecks);
 });
 document.getElementById("showChrome").addEventListener("change", onChromeToggle);
+const vraasActive = document.getElementById("vraasActive");
+if (vraasActive) {
+  vraasActive.addEventListener("change", async () => {
+    if (!window.pywebview || !window.pywebview.api || !window.pywebview.api.vraas_set_hud) return;
+    await window.pywebview.api.vraas_set_hud(vraasActive.checked);
+  });
+}
 document.getElementById("btnSave").onclick = async () => {
   await window.pywebview.api.save_selection(
     selectedIds(),
@@ -506,6 +666,13 @@ document.getElementById("btnPort").onclick = async () => {
   const r = await window.pywebview.api.open_lan_port();
   document.getElementById("status").textContent = (r && r.message) || t("portFail");
 };
+document.getElementById("btnDonate").onclick = async () => {
+  if (window.pywebview && window.pywebview.api && window.pywebview.api.open_donate) {
+    await window.pywebview.api.open_donate();
+    return;
+  }
+  window.open("https://a320-display.info/spenden", "_blank");
+};
 document.getElementById("btnUpdate").onclick = async () => {
   document.getElementById("status").textContent = t("checking");
   const r = await window.pywebview.api.check_updates();
@@ -524,13 +691,121 @@ document.getElementById("btnUpdate").onclick = async () => {
   }
 };
 
+let vraasTimer = 0;
 function showTab(which) {
-  const displays = which === "displays";
-  document.getElementById("pageDisplays").style.display = displays ? "flex" : "none";
-  document.getElementById("pageLink").style.display = displays ? "none" : "flex";
-  document.getElementById("tabDisplays").classList.toggle("on", displays);
-  document.getElementById("tabLink").classList.toggle("on", !displays);
-  if (!displays) refreshLinks();
+  const pages = { displays: "pageDisplays", dcdu: "pageDcdu", fo: "pageFo", vraas: "pageVraas", chrome: "pageChrome", link: "pageLink" };
+  const tabs = { displays: "tabDisplays", dcdu: "tabDcdu", fo: "tabFo", vraas: "tabVraas", chrome: "tabChrome", link: "tabLink" };
+  Object.keys(pages).forEach(key => {
+    document.getElementById(pages[key]).style.display = key === which ? "flex" : "none";
+    document.getElementById(tabs[key]).classList.toggle("on", key === which);
+  });
+  if (vraasTimer) { clearInterval(vraasTimer); vraasTimer = 0; }
+  if (which === "link") refreshLinks();
+  if (which === "dcdu") refreshDcdu();
+  if (which === "vraas") {
+    refreshVraas();
+    vraasTimer = setInterval(refreshVraas, 1000);
+  }
+}
+
+async function refreshVraas() {
+  const st = document.getElementById("vraasStatus");
+  if (!st) return;
+  try {
+    let d = null;
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.vraas_status) {
+      d = await window.pywebview.api.vraas_status();
+    } else {
+      const origin = serverUrlVal() || "http://127.0.0.1:8765";
+      d = await (await fetch(origin + "/api/vraas", { cache: "no-store" })).json();
+    }
+    if (!d) { st.textContent = ""; return; }
+    st.textContent = (d.phase || "STANDBY") + (d.message ? (" · " + d.message) : "");
+  } catch (e) {
+    st.textContent = "";
+  }
+}
+
+function paintDcduNet(mode) {
+  document.querySelectorAll("[data-dcdu-net]").forEach(el => {
+    el.classList.toggle("on", el.getAttribute("data-dcdu-net") === mode);
+  });
+}
+
+async function chooseDcduNet(mode) {
+  paintDcduNet(mode);
+  const origin = (typeof serverUrlVal === "function" && serverUrlVal()) || "http://127.0.0.1:8765";
+  try {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.set_dcdu_network) {
+      await window.pywebview.api.set_dcdu_network(mode);
+    } else {
+      await fetch(origin + "/api/dcdu/network", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ network: mode })
+      });
+    }
+  } catch (e) {}
+  refreshDcdu();
+}
+
+async function refreshDcdu() {
+  const origin = (typeof serverUrlVal === "function" && serverUrlVal()) || "http://127.0.0.1:8765";
+  let d = null;
+  try {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.dcdu_status) {
+      d = await window.pywebview.api.dcdu_status();
+    } else {
+      const raw = await fetch(origin + "/api/dcdu", { cache: "no-store" });
+      d = await raw.json();
+    }
+  } catch (e) {
+    d = null;
+  }
+  if (!d) return;
+  const net = d.network || d.pref || "";
+  if (net) paintDcduNet(net);
+  const cs = document.getElementById("dcduCallsign");
+  const lg = document.getElementById("dcduLogon");
+  if (cs && d.callsign && !cs.value) cs.value = d.callsign;
+  if (lg && d.logon && !lg.value) lg.value = d.logon;
+  const st = document.getElementById("dcduStatus");
+  if (!st) return;
+  if (d.logged) st.textContent = t("clientTx") + (d.callsign ? (" · " + d.callsign) : "");
+  else if (d.network && d.callsign) st.textContent = t("clientNeedLogon");
+  else if (d.network) st.textContent = t("dcduNeed");
+  else st.textContent = "";
+}
+
+async function saveDcduLogon() {
+  const cs = (document.getElementById("dcduCallsign").value || "").trim();
+  const lg = (document.getElementById("dcduLogon").value || "").trim();
+  const netEl = document.querySelector("[data-dcdu-net].on");
+  const net = netEl ? netEl.getAttribute("data-dcdu-net") : "";
+  if (!cs || !lg || (net !== "vatsim" && net !== "ivao")) {
+    document.getElementById("status").textContent = t("dcduNeed");
+    return;
+  }
+  let r = null;
+  try {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.set_dcdu_logon) {
+      r = await window.pywebview.api.set_dcdu_logon(cs, lg, net);
+    } else {
+      const origin = (typeof serverUrlVal === "function" && serverUrlVal()) || "http://127.0.0.1:8765";
+      const raw = await fetch(origin + "/api/dcdu/logon", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ callsign: cs, logon: lg, network: net })
+      });
+      r = await raw.json();
+    }
+  } catch (e) {
+    r = null;
+  }
+  document.getElementById("status").textContent = (r && r.ok !== false && (r.logged || r.callsign))
+    ? t("dcduSaved")
+    : t("dcduFail");
+  refreshDcdu();
 }
 
 function renderLinks(data) {
@@ -550,7 +825,50 @@ function renderLinks(data) {
   }).join("");
 }
 
+function clientRow(label, open, detail) {
+  const state = open ? t("online") : t("offline");
+  const extra = detail ? (" · " + detail) : "";
+  return `<div class="seat"><div class="head"><span><span class="dot${open ? " on" : ""}"></span>${label}${extra}</span><span class="hint">${state}</span></div></div>`;
+}
+
+function renderClients(data) {
+  const box = document.getElementById("netClients");
+  if (!box) return;
+  const v = (data && data.vatsim) || {};
+  const i = (data && data.ivao) || {};
+  const d = (data && data.dcdu) || {};
+  const tx = d.link === "ok" || (d.logged && d.network);
+  let dcduDetail = t("clientClosed");
+  if (d.network && d.logged) dcduDetail = t("clientTx");
+  else if (d.network) dcduDetail = t("clientNeedLogon");
+  box.innerHTML = [
+    clientRow("VATSIM", !!v.open, v.app || ""),
+    clientRow("IVAO", !!i.open, i.app || ""),
+    clientRow(t("clientDcdu"), !!tx, dcduDetail),
+  ].join("");
+}
+
+async function paintServer(origin) {
+  const dot = document.getElementById("serverDot");
+  const label = document.getElementById("serverStateLabel");
+  let up = false;
+  try {
+    const raw = await fetch(origin + "/api/live/status", { cache: "no-store" });
+    up = !!(raw && raw.ok);
+  } catch (e) {}
+  if (dot) dot.classList.toggle("on", up);
+  if (label) label.textContent = up ? t("serverUp") : t("serverDown");
+}
+
 async function refreshLinks() {
+  const origin = (typeof serverUrlVal === "function" && serverUrlVal()) || "http://127.0.0.1:8765";
+  paintServer(origin);
+  try {
+    const raw = await fetch(origin + "/api/net/clients", { cache: "no-store" });
+    renderClients(await raw.json());
+  } catch (e) {
+    renderClients(null);
+  }
   if (!window.pywebview || !window.pywebview.api || !window.pywebview.api.link_status) return;
   try {
     renderLinks(await window.pywebview.api.link_status());
@@ -560,12 +878,67 @@ async function refreshLinks() {
 }
 
 document.getElementById("tabDisplays").onclick = () => showTab("displays");
+document.getElementById("tabDcdu").onclick = () => showTab("dcdu");
+document.getElementById("tabFo").onclick = () => showTab("fo");
+document.getElementById("tabVraas").onclick = () => showTab("vraas");
+document.getElementById("tabChrome").onclick = () => showTab("chrome");
 document.getElementById("tabLink").onclick = () => showTab("link");
+document.getElementById("btnVraasTest").onclick = async () => {
+  document.getElementById("status").textContent = t("vraasTest") + " …";
+  let r = null;
+  try {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.vraas_test_callout) {
+      r = await window.pywebview.api.vraas_test_callout();
+    } else {
+      const origin = serverUrlVal() || "http://127.0.0.1:8765";
+      r = await (await fetch(origin + "/api/vraas/test", { method: "POST" })).json();
+    }
+  } catch (e) { r = null; }
+  document.getElementById("status").textContent = (r && r.ok) ? t("vraasTestOk") : t("vraasTestFail");
+  refreshVraas();
+};
+document.querySelectorAll("[data-dcdu-net]").forEach(el => {
+  el.onclick = () => chooseDcduNet(el.getAttribute("data-dcdu-net"));
+});
+document.getElementById("btnDcduSave").onclick = () => saveDcduLogon();
+document.getElementById("btnDcduCheck").onclick = async () => {
+  document.getElementById("status").textContent = t("dcduCheck") + " …";
+  let r = null;
+  try {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.dcdu_check) {
+      r = await window.pywebview.api.dcdu_check();
+    } else {
+      const origin = (typeof serverUrlVal === "function" && serverUrlVal()) || "http://127.0.0.1:8765";
+      const raw = await fetch(origin + "/api/dcdu/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      r = await raw.json();
+    }
+  } catch (e) { r = null; }
+  document.getElementById("status").textContent = (r && r.link === "ok") ? t("dcduCheckOk") : t("dcduCheckFail");
+  refreshDcdu();
+};
+document.getElementById("btnDcduTest").onclick = async () => {
+  let r = null;
+  try {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.dcdu_test) {
+      r = await window.pywebview.api.dcdu_test(true);
+    } else {
+      const origin = (typeof serverUrlVal === "function" && serverUrlVal()) || "http://127.0.0.1:8765";
+      const raw = await fetch(origin + "/api/dcdu/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ on: true })
+      });
+      r = await raw.json();
+    }
+  } catch (e) { r = null; }
+  const ok = !!(r && (r.msgs || []).some(m => m.test || (m.from || "").toUpperCase() === "TEST"));
+  document.getElementById("status").textContent = ok ? t("dcduTestOk") : t("dcduTestFail");
+  refreshDcdu();
+};
 function paintNetwork(mode) {
-  const map = { msfs: "netMsfs", off: "netMsfs", vatsim: "netVatsim", ivao: "netIvao" };
-  Object.keys(map).forEach(key => {
-    const el = document.getElementById(map[key]);
-    if (el) el.classList.toggle("on", key === mode);
+  const use = mode === "off" ? "msfs" : mode;
+  document.querySelectorAll("[data-net]").forEach(el => {
+    el.classList.toggle("on", el.getAttribute("data-net") === use);
   });
 }
 
@@ -577,20 +950,47 @@ async function chooseNetwork(mode) {
   document.getElementById("status").textContent = (r && r.ok) ? (t("netSaved") + label) : t("netFail");
 }
 
-document.getElementById("netMsfs").onclick = () => chooseNetwork("msfs");
-document.getElementById("netVatsim").onclick = () => chooseNetwork("vatsim");
-document.getElementById("netIvao").onclick = () => chooseNetwork("ivao");
+document.querySelectorAll("[data-net]").forEach(el => {
+  el.onclick = () => chooseNetwork(el.getAttribute("data-net"));
+});
 
 document.getElementById("seatRole").addEventListener("change", async () => {
   if (!window.pywebview || !window.pywebview.api || !window.pywebview.api.set_seat) return;
   const role = document.getElementById("seatRole").value;
-  const r = await window.pywebview.api.set_seat(role);
+  const r = await window.pywebview.api.set_seat(role, serverUrlVal());
   if (r && r.serverUrl) document.getElementById("serverUrl").value = r.serverUrl;
   document.getElementById("status").textContent = role === "sim" ? t("seatSimStatus") : t("seatOther");
   refreshLinks();
 });
+document.getElementById("serverUrl").addEventListener("change", async () => {
+  const role = document.getElementById("seatRole").value;
+  if (role === "sim") return;
+  if (!window.pywebview || !window.pywebview.api || !window.pywebview.api.set_seat) return;
+  const r = await window.pywebview.api.set_seat(role, serverUrlVal());
+  if (r && r.serverUrl) document.getElementById("serverUrl").value = r.serverUrl;
+});
 
-window.addEventListener("pywebviewready", () => { loadCfg(); loadVersion(); loadChangelog(); });
+window.addEventListener("pywebviewready", async () => {
+  try {
+    if (window.pywebview.api && window.pywebview.api.get_ui_lang) {
+      const installed = await window.pywebview.api.get_ui_lang();
+      let stamp = "";
+      if (window.pywebview.api.get_ui_lang_stamp) stamp = await window.pywebview.api.get_ui_lang_stamp();
+      if (installed === "en" || installed === "de") {
+        if (stamp) {
+          if (localStorage.getItem("fenixDisplayLangStamp") !== stamp) {
+            localStorage.setItem("fenixDisplayLangStamp", stamp);
+            setLang(installed);
+          }
+        } else if (localStorage.getItem("fenixDisplayLangInstalled") !== installed) {
+          localStorage.setItem("fenixDisplayLangInstalled", installed);
+          setLang(installed);
+        }
+      }
+    }
+  } catch (e) {}
+  loadCfg(); loadVersion(); loadChangelog();
+});
 setTimeout(loadCfg, 400);
 setInterval(refreshLinks, 2000);
 </script>

@@ -205,6 +205,8 @@ myowna320-ecam-upper-element,myowna320-ecam-lower-element{
 .du-scale-wrap{transform-origin:center center;width:100%;height:100%}
 #terr-canvas,#wxr-canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;background:transparent}
 </style>
+<link rel="stylesheet" href="/du_mip.css"/>
+<script src="/du_mip.js"></script>
 </head><body class="du-solo">
 <div id="host"><div class="du-scale-wrap" id="wrap"><div id="host-du"></div></div></div>
 <script type="text/html" id="MyOwnA320ND">
@@ -1724,26 +1726,42 @@ function mount(tag, hostId, tplId){
 			if (d.extOnLamp != null) s.livePower.extOn = !!d.extOnLamp;
 			else if (d.extPwrPb != null) s.livePower.extOn = !!d.extPwrPb;
 			const token = Number(d.selfTestToken);
-			if (blueOn || engAc || ready) {
+			const powerKnown = d.extOnLamp != null || d.extPwrPb != null;
+			const poweredNow = !!(blueOn || engAc || (d.acLive === true && d.coldDark !== true));
+			let lampRise = false;
+			if (powerKnown && this._extSeen !== true) {
+				this._extSeen = true;
+				this._extLamp = !!(blueOn || poweredNow);
+				this._darkAt = 0;
+				if (this._extLamp) this._selfTestDone = true;
+			} else if (poweredNow) {
+				const held = !!(this._darkAt && (Date.now() - this._darkAt) >= 2000);
+				lampRise = this._extSeen === true && this._extLamp === false && held && blueOn;
+				this._extLamp = true;
+				this._darkAt = 0;
+			} else if (this._extSeen === true) {
+				if (!this._darkAt) this._darkAt = Date.now();
+			}
+			if (Number.isFinite(token)) {
+				if (this._selfTestToken == null) this._selfTestToken = token;
+				else if (token > this._selfTestToken) this._selfTestToken = token;
+			}
+			if (blueOn || engAc || (d.acLive === true && d.coldDark !== true)) {
 				s.livePower.coldDark = false;
 				s.livePower.fenixDuOn = true;
 				s.elec.acBus1 = true;
 				s.elec.acEss = true;
 				if (blueOn) s.elec.extPwr = true;
 				this._blueOn = blueOn;
-				if (blueOn && Number.isFinite(token)) {
-					if (this._selfTestToken == null) this._selfTestToken = token;
-					else if (token > this._selfTestToken) {
-						this._selfTestToken = token;
-						this._selfTestDone = false;
-						if (!engAc) {
-							this._extSelfTest = true;
-							this._startSelfTest();
-						}
-					}
+				if (lampRise && !engAc && !s.dmc.selfTest) {
+					this._selfTestDone = false;
+					this._extSelfTest = true;
+					this._startSelfTest();
 				}
-			} else {
+			} else if (this._darkAt && (Date.now() - this._darkAt) >= 2000) {
 				this._blueOn = false;
+				this._extLamp = false;
+				this._selfTestRise = false;
 				s.livePower.coldDark = true;
 				s.livePower.fenixDuOn = false;
 				s.elec.acBus1 = false;
@@ -1752,7 +1770,6 @@ function mount(tag, hostId, tplId){
 				s.dmc.selfTest = false;
 				s.dmc.selfTestLeftMs = 0;
 				s.dmc.ready = false;
-				this._selfTestDone = false;
 				this._allowLiveSelfTest = false;
 			}
 			/* no _emit — DU Update() reads snapshot() each rAF */
@@ -2071,6 +2088,9 @@ function mount(tag, hostId, tplId){
 			// Track DU / EXT edges for Fenix-accurate DMC self-test
 			const wasLive = !!this._prevAcLive;
 			this._prevAcLive = acLive;
+			const powerKnownFrame = d.extOnLamp != null || d.extPwrPb != null;
+			const firstPower = powerKnownFrame && this._openedLive !== true;
+			if (powerKnownFrame) this._openedLive = true;
 			const extPb = d.extPwrPb != null ? !!d.extPwrPb
 				: (d.extOnLamp != null ? !!d.extOnLamp : !!d.extPwr);
 			const prevExtPb = this._prevExtPwrPb;
@@ -2093,7 +2113,7 @@ function mount(tag, hostId, tplId){
 			const engAcHold = !!(apuNow || g1Now || g2Now);
 			const readyNow = !!(d.panelIrsReady);
 			if (d.panelIrsReady != null) s.livePower.panelIrsReady = readyNow;
-			const duPower = !!(extPb || extNow || engAcHold || readyNow);
+			const duPower = !!(extPb || extNow || engAcHold || (d.acLive === true && d.coldDark !== true));
 			const keepUp = duPower;
 			s.livePower.coldDark = !keepUp;
 			s.livePower.fenixDuOn = keepUp;
@@ -2128,16 +2148,19 @@ function mount(tag, hostId, tplId){
 				this._setFma({ thr: "", thrMsg: "", vert: "", vertArm: "", lat: "", latArm: "", appr: "", appr2: "", ap: "", fd: "", athr: "" });
 				s.fmgc.phase = "COLD";
 				this._allowLiveSelfTest = false;
-				this._duWasOff = true;
+				if (this._powerSample) this._duWasOff = true;
 			} else {
 				if (this._liveLock) {
-					if (this._duSeen == null) {
-						/* Power already on when the Main opens again: keep the picture. */
+					if (powerKnownFrame && this._duSeen == null) {
+						/* First real sample after open. EXT already on is remembered, not a new test. */
 						this._duSeen = true;
+						this._powerSample = true;
 						this._duWasOff = false;
-						s.dmc.selfTest = false;
-						s.dmc.selfTestLeftMs = 0;
-						if (!s.dmc.selfTest) s.dmc.ready = true;
+						if (duOn || extPb) this._selfTestDone = true;
+						if (!s.dmc.selfTest) {
+							s.dmc.selfTestLeftMs = 0;
+							s.dmc.ready = true;
+						}
 					} else if (this._duWasOff) {
 						/* Real power-up only. Pushback, aligned IRS, or a finished test stays on the flight displays. */
 						this._duWasOff = false;
@@ -2153,8 +2176,12 @@ function mount(tag, hostId, tplId){
 						s.dmc.ready = true;
 					}
 					if (acLive || duOn) this._liveSeenPowered = true;
-				} else if (!wasLive && acLive) {
-					this._startSelfTest();
+				} else if (!wasLive && acLive && !firstPower) {
+					if (extRising && this._darkAt && (Date.now() - this._darkAt) >= 2000 && !engAcHold && !s.dmc.selfTest) {
+						this._selfTestDone = false;
+						this._extSelfTest = true;
+						this._startSelfTest();
+					}
 				} else if (s.dmc.selfTest) {
 					// countdown in tick()
 				} else {
@@ -2219,7 +2246,7 @@ function mount(tag, hostId, tplId){
 					} else {
 						this._attOkLo = (this._attOkLo || 0) + 1;
 						this._attOkHi = 0;
-						if (this._attOkLo >= 8) s.adirs.attValid = false;
+						if (this._attOkLo >= 1) s.adirs.attValid = false;
 					}
 					if (srvHdg) {
 						this._hdgOkHi = (this._hdgOkHi || 0) + 1;
@@ -2228,7 +2255,7 @@ function mount(tag, hostId, tplId){
 					} else {
 						this._hdgOkLo = (this._hdgOkLo || 0) + 1;
 						this._hdgOkHi = 0;
-						if (this._hdgOkLo >= 8) s.adirs.hdgValid = false;
+						if (this._hdgOkLo >= 1) s.adirs.hdgValid = false;
 					}
 				}
 				if (d.gpsPrimary != null) s.nav.gpsPrimary = !!d.gpsPrimary;
@@ -5424,13 +5451,14 @@ function mount(tag, hostId, tplId){
 		const ndSvg = this.querySelector("#nd-svg") || this.querySelector("svg");
 		if (ndSvg && st && st.flight && st.flight.ndBright != null) {
 			const b = Number(st.flight.ndBright);
-			if (Number.isFinite(b)) ndSvg.style.filter = "brightness(" + Math.max(0, Math.min(1, b)).toFixed(3) + ")";
+			if (Number.isFinite(b) && b > 0.02) ndSvg.style.filter = "brightness(" + Math.max(0, Math.min(1, b)).toFixed(3) + ")";
+			else ndSvg.style.filter = "";
 		}
 		if (this._els.blackout) {
 			const extPb = !!(st && ((st.livePower && (st.livePower.extPwrPb || st.livePower.extOn)) || (st.elec && st.elec.extPwr)));
 			const engAc = !!(st && st.elec && (st.elec.gen1 || st.elec.gen2 || st.elec.apuGen));
 			const ready = !!(st && st.livePower && st.livePower.panelIrsReady);
-			const duPower = extPb || engAc || ready;
+			const duPower = extPb || engAc || !!(st && st.livePower && st.livePower.fenixDuOn && !st.livePower.coldDark);
 			this._els.blackout.style.display = duPower ? "none" : "flex";
 			if (this._els.blackout.innerHTML) this._els.blackout.innerHTML = "";
 		}
@@ -5593,8 +5621,7 @@ function mount(tag, hostId, tplId){
 			this._els.gpsPrimary.style.display = showGps ? "block" : "none";
 			this._els.gpsPrimary.textContent = showGps ? "GPS PRIMARY" : "";
 		}
-		const efisBox = (typeof window !== "undefined" && window.__efis) ? window.__efis : null;
-		const terrOn = (efisBox && efisBox.terr != null) ? !!efisBox.terr : !!(st && st.wxr && st.wxr.terrOnNd);
+		const terrOn = !!(st && st.wxr && st.wxr.terrOnNd);
 		this._terrOnNd = terrOn;
 		if (this._els.terrLegend) {
 			this._els.terrLegend.style.display = (terrOn && !this._planMode) ? "block" : "none";
@@ -5855,33 +5882,17 @@ function mount(tag, hostId, tplId){
 			this._lastOvMs = nowOv;
 		}
 
-		this._readWxrControls();
-		/* additive WXR gate AFTER read — pedestal SYS / AUTO / EFIS; never force-off on lagged ndWxr alone */
-		const efisW = (typeof window !== "undefined" && window.__efis) ? window.__efis : null;
-		const ndWxrOn = (efisW && efisW.wxr != null) ? !!efisW.wxr : (st ? !!st.fmgc.ndWxr : false);
-		const wxrAuto = !!(st && st.wxr && st.wxr.auto);
-		const pedSys = (st && st.wxr && st.wxr.sys != null) ? (Number(st.wxr.sys) | 0) : (this._wxrSys || 0);
-		let wxrSysLive = Math.max(pedSys, this._wxrSys | 0);
-		if ((wxrAuto || ndWxrOn) && wxrSysLive < 1) wxrSysLive = 1;
-		const wxrActive = !this._terrOnNd && wxrSysLive >= 1 && (
-			ndWxrOn || wxrAuto || pedSys >= 1 || !!(st && st.wxr && st.wxr.on)
-		);
-		this._wxrSys = wxrActive ? Math.max(1, wxrSysLive) : 0;
-		if (this._wxrSys >= 1 && !this._wxrTest && !this._terrOnNd) this._fetchWxrCells(acLat, acLon);
-		/* WXR canvas ~15 Hz when on; off path already one-shot clear */
-		const nowW = performance.now();
-		if (this._wxrSys < 1 || !this._lastWxrDraw || (nowW - this._lastWxrDraw) > 66) {
-			this._drawWxr(acLat, acLon, hdg);
-			this._lastWxrDraw = nowW;
+		this._wxrSys = 0;
+		this._drawWxr(acLat, acLon, hdg);
+		if (this._els.wxrLab) {
+			this._els.wxrLab.style.display = "none";
+			this._els.wxrLab.textContent = "";
 		}
-		if (this._els.wxrLab) this._els.wxrLab.style.display = wxrActive ? "block" : "none";
-		if (this._wxrSys < 1 || this._terrOnNd) {
-			if (this._els.wxrLab) this._els.wxrLab.textContent = "";
-			if (this._els.wxrTilt) this._els.wxrTilt.textContent = "";
-		}
-		/* Fenix: WXR OFF only when radar off AND TERR not active (TERR replaces WXR) */
+		if (this._els.wxrTilt) this._els.wxrTilt.textContent = "";
 		if (this._els.wxrOff) {
-			this._els.wxrOff.style.display = (!wxrActive && !this._terrOnNd) ? "block" : "none";
+			const terr = !!(st && st.wxr && st.wxr.terrOnNd);
+			const radar = !!(st && st.fmgc && st.fmgc.ndWxr);
+			this._els.wxrOff.style.display = (!terr && !radar) ? "block" : "none";
 		}
 	}
 }

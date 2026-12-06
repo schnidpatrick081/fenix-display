@@ -1,42 +1,63 @@
-"""Eine Datei für den Desktop: Server und Fenix Display."""
+"""Desktop program. Python and pages come from the installed package, not from the copy inside the exe."""
+import importlib.util
 import os
-import socket
 import sys
-import threading
-import time
 from pathlib import Path
 
 
-def _root() -> Path:
-    if getattr(sys, "frozen", False):
-        return Path(getattr(sys, "_MEIPASS"))
-    return Path(__file__).resolve().parents[2]
+def _package() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+    return Path(base) / "MyOwnA320" / "package"
 
 
-def _port_open(port: int) -> bool:
-    sock = socket.socket()
-    sock.settimeout(0.3)
-    try:
-        sock.connect(("127.0.0.1", port))
-        return True
-    except OSError:
-        return False
-    finally:
-        sock.close()
+class _PackageSourceFinder:
+    """Load .py files from the installed package before the copy baked into the exe."""
+
+    def __init__(self, package: Path):
+        self.package = package.resolve()
+
+    def find_spec(self, fullname, path, target=None):
+        if path is not None or "." in fullname:
+            return None
+        for entry in list(sys.path):
+            try:
+                py = Path(entry) / f"{fullname}.py"
+            except TypeError:
+                continue
+            if not py.is_file():
+                continue
+            try:
+                py.resolve().relative_to(self.package)
+            except ValueError:
+                continue
+            return importlib.util.spec_from_file_location(fullname, py)
+        return None
+
+
+def _prefer_package(package: Path) -> None:
+    launcher = package / "tools" / "launcher"
+    server = package / "tools" / "server"
+    if launcher.is_dir():
+        sys.path.insert(0, str(launcher))
+    if server.is_dir():
+        sys.path.insert(0, str(server))
+    sys.meta_path.insert(0, _PackageSourceFinder(package))
 
 
 def main() -> None:
-    root = _root()
-    os.chdir(root)
-    sys.path.insert(0, str(root / "tools" / "server"))
-    sys.path.insert(0, str(root / "tools" / "launcher"))
-    import preview_server
-
-    threading.Thread(target=preview_server.main, name="fenix-server", daemon=True).start()
-    for _ in range(80):
-        if _port_open(8765):
-            break
-        time.sleep(0.1)
+    package = _package()
+    if (package / "tools" / "launcher" / "display_launcher.py").is_file():
+        os.chdir(package)
+        _prefer_package(package)
+    import runpy
+    launcher = package / "tools" / "launcher"
+    if "--install-update" in sys.argv and (launcher / "update_popup.py").is_file():
+        runpy.run_path(str(launcher / "update_popup.py"), run_name="__main__")
+        return
+    script = launcher / "display_launcher.py"
+    if script.is_file():
+        runpy.run_path(str(script), run_name="__main__")
+        return
     import display_launcher
     display_launcher.main()
 

@@ -1,0 +1,5 @@
+A320 Display richtet die Cockpit-Fenster für diesen Windows-Benutzer ein.
+
+Die Verknüpfung auf dem Desktop heißt Fenix Display. Die Main startet den Server und öffnet PFD, ND, ECAM, ISIS, DCDU und VRAAS.
+
+Die bisher gespeicherte Fensterlage auf diesem PC bleibt erhalten.

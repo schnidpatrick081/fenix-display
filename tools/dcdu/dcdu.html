@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DCDU</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #4e555b; }
+  button { font-family: Arial, Helvetica, sans-serif; }
+  .bezel {
+    box-sizing: border-box;
+    height: 100%;
+    padding: 22px 26px 18px;
+    display: grid;
+    grid-template-columns: 86px minmax(0, 1fr) 86px;
+    gap: 16px;
+    position: relative;
+    background: linear-gradient(180deg, #b0b7bd 0%, #8d949a 46%, #767d83 100%);
+    box-shadow: inset 0 2px 0 #d7dde1, inset 0 -3px 0 #555c61;
+  }
+  .screw {
+    position: absolute; width: 11px; height: 11px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #e6e9ec, #8b9196 45%, #3f4448 80%);
+  }
+  .tl { top: 7px; left: 12px; } .tr { top: 7px; right: 12px; }
+  .bl { bottom: 7px; left: 12px; } .br { bottom: 7px; right: 12px; }
+  .col { display: flex; flex-direction: column; justify-content: space-between; padding: 8px 0; }
+  .key {
+    height: 48px; border: 0; cursor: pointer; color: #ffb000;
+    font-weight: 700; font-size: 13px; letter-spacing: 0.2px;
+    background: linear-gradient(180deg, #32373b 0%, #141618 100%);
+    border-radius: 9px;
+    box-shadow: 0 1px 0 #5e666c, inset 0 1px 0 #4a5056;
+    text-shadow: 0 0 6px rgba(255, 160, 0, 0.85);
+  }
+  .key.oval { height: 54px; border-radius: 27px; }
+  .key .bar {
+    display: block; width: 26px; height: 4px; margin: 0 auto; border-radius: 1px;
+    background: #ffb000; box-shadow: 0 0 8px #ff9a00;
+  }
+  .lcd {
+    min-width: 0;
+    background: #07090d;
+    border-radius: 6px;
+    box-shadow: inset 0 0 0 2px #12161c;
+    color: #f4f8ff;
+    font: 700 26px/1.1 "Courier New", monospace;
+    display: flex;
+    flex-direction: column;
+    padding: 8px 12px 0;
+  }
+  .msg {
+    flex: 1 1 auto; min-height: 0;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .msg.live { align-items: stretch; justify-content: flex-start; flex-direction: column; }
+  .hd { color: #3dff62; white-space: pre; }
+  .msg:not(.live) .hd { display: none; }
+  .txwrap { width: 100%; }
+  .msg.live .txwrap {
+    flex: 1; min-height: 0;
+    display: grid; grid-template-columns: 1fr auto; column-gap: 12px;
+  }
+  .msg:not(.live) .tx { text-align: center; }
+  .tx { white-space: pre; overflow: hidden; }
+  .side { align-self: start; padding-top: 0.15em; color: #9aebff; }
+  .rev { background: #f4fbff; color: #07090d; padding: 0 8px; }
+  .deck {
+    flex: 0 0 38%;
+    display: flex; flex-direction: column;
+    border-top: 2px solid #f4f7fb;
+  }
+  .well { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr minmax(180px, 50%) 1fr; }
+  .cell {
+    display: flex; align-items: center; justify-content: center;
+    text-align: center; white-space: pre; font-size: 0.62em; line-height: 1.05;
+  }
+  .mid {
+    border-left: 2px solid #f4f7fb;
+    border-right: 2px solid #f4f7fb;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 0.78em; letter-spacing: 0.06em;
+  }
+  .strip { flex: 0 0 0; overflow: hidden; display: flex; align-items: center; justify-content: space-between; padding: 0 8px; }
+  .strip.on { flex: 0 0 32%; border-top: 2px solid #f4f7fb; }
+  .scratch { position: absolute; opacity: 0; pointer-events: none; width: 1px; height: 1px; }
+</style>
+<link rel="stylesheet" href="/du_mip.css"/>
+<script src="/du_mip.js"></script>
+</head>
+<body>
+<div class="bezel">
+  <span class="screw tl"></span><span class="screw tr"></span>
+  <span class="screw bl"></span><span class="screw br"></span>
+  <div class="col" id="left"></div>
+  <div class="lcd" id="lcd">
+    <div class="msg">
+      <div class="hd" id="hd"></div>
+      <div class="txwrap">
+        <div class="tx" id="tx"></div>
+        <div class="side" id="side"></div>
+      </div>
+    </div>
+    <div class="deck">
+      <div class="well">
+        <div class="cell" id="cue"></div>
+        <div class="mid" id="lower"></div>
+        <div></div>
+      </div>
+      <div class="strip" id="strip"><span id="cancel"></span><span id="act"></span></div>
+    </div>
+  </div>
+  <div class="col" id="right"></div>
+</div>
+<input id="scratch" class="scratch" maxlength="16" autocomplete="off" spellcheck="false">
+<script>
+(function () {
+  var origin = location.origin || "http://127.0.0.1:8765";
+  var state = { network: "", logged: false, callsign: "", error: "", msgs: [] };
+  var index = 0;
+  var page = 0;
+  var armed = "";
+  var logon = false;
+  var note = "";
+  var bright = 1;
+  var scratch = document.getElementById("scratch");
+
+  function key(label, oval, fn) {
+    var b = document.createElement("button");
+    b.className = "key" + (oval ? " oval" : "");
+    b.type = "button";
+    if (label) b.textContent = label;
+    else b.innerHTML = '<span class="bar"></span>';
+    b.addEventListener("click", fn);
+    return b;
+  }
+  function pagesOf(text) {
+    var words = String(text || "").split(/\s+/).filter(Boolean);
+    var lines = [];
+    var cur = "";
+    words.forEach(function (word) {
+      var next = cur ? cur + " " + word : word;
+      if (next.length > 24 && cur) { lines.push(cur); cur = word; }
+      else cur = next;
+    });
+    if (cur) lines.push(cur);
+    if (!lines.length) lines = [""];
+    var out = [];
+    for (var i = 0; i < lines.length; i += 5) out.push(lines.slice(i, i + 5));
+    return out;
+  }
+  function current() { return index >= 0 ? (state.msgs[index] || null) : null; }
+  function clock(msg) {
+    var t = (msg && msg.time) || "";
+    var m = /^(\d{2}):(\d{2})$/.exec(t);
+    return m ? (m[1] + m[2] + "Z") : "";
+  }
+  function paint() {
+    document.getElementById("lcd").style.filter = "brightness(" + bright.toFixed(2) + ")";
+    var net = state.network === "vatsim" || state.network === "ivao";
+    var msg = current();
+    document.getElementById("hd").textContent = "";
+    document.getElementById("tx").innerHTML = "";
+    document.getElementById("side").innerHTML = "";
+    document.getElementById("cue").textContent = "";
+    document.getElementById("cancel").textContent = "";
+    document.getElementById("act").textContent = "";
+    document.getElementById("lower").textContent = "";
+    var standby = !net;
+    document.querySelector(".msg").classList.toggle("live", !standby);
+    document.getElementById("strip").classList.toggle("on", !!(msg && net && state.logged && !logon));
+    if (standby) {
+      document.getElementById("lower").textContent = "COM NOT AVAIL";
+      return;
+    }
+    if (!state.logged || logon) {
+      document.getElementById("hd").textContent = "ATC COMM";
+      var cs = scratch.dataset.cs || state.callsign || "--------";
+      var code = scratch.dataset.code ? "********" : "--------";
+      var typed = scratch.value ? scratch.value.toUpperCase() : "";
+      var target = scratch.dataset.cs ? "LOGON" : "CALLSIGN";
+      document.getElementById("tx").textContent =
+        "CALLSIGN  " + cs + "\nLOGON     " + code +
+        (typed ? "\n" + target + "  " + typed : "") +
+        (state.error ? "\n" + String(state.error).toUpperCase() : "");
+      return;
+    }
+    if (note) {
+      document.getElementById("hd").textContent = "STATUS";
+      document.getElementById("tx").textContent = note;
+      return;
+    }
+    if (!msg) {
+      document.getElementById("hd").textContent = "STATUS";
+      var line = state.callsign || "";
+      if (state.link === "ok") line = (line ? line + "\n" : "") + "LINK OK";
+      else if (state.link === "error" || state.error) line = (line ? line + "\n" : "") + String(state.error || "LINK ERROR").toUpperCase();
+      else if (state.link === "stby") line = (line ? line + "\n" : "") + "STANDBY";
+      document.getElementById("tx").textContent = line;
+      return;
+    }
+    var chunks = pagesOf(msg.text);
+    if (page >= chunks.length) page = chunks.length - 1;
+    if (page < 0) page = 0;
+    var from = msg.from || "ATC";
+    var when = clock(msg);
+    document.getElementById("hd").textContent = (when ? when + "  " : "") + "FROM " + from;
+    var lines = chunks[page].slice();
+    var keys = msg.answered ? [] : (msg.keys || []);
+    document.getElementById("tx").textContent = lines.join("\n");
+    if (msg.answered) {
+      document.getElementById("side").textContent = msg.answered;
+    } else if (armed) {
+      document.getElementById("side").innerHTML = '<span class="rev">' + armed + "</span>";
+    } else if (keys.length) {
+      document.getElementById("side").textContent = keys[0];
+    }
+    if (state.msgs.length) document.getElementById("cue").textContent = "MSG\n" + (index + 1) + "/" + state.msgs.length;
+    if (armed && !msg.answered) {
+      document.getElementById("cancel").textContent = "*CANCEL";
+      document.getElementById("act").textContent = "SEND*";
+    } else {
+      document.getElementById("act").textContent = "CLOSE*";
+    }
+  }
+  function send() {
+    var msg = current();
+    var word = armed;
+    if (!msg || !word || msg.answered) return;
+    if ((msg.keys || []).indexOf(word) < 0) return;
+    fetch(origin + "/api/dcdu/reply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: msg.id, reply: word })
+    }).then(function (r) { return r.json(); }).then(function (data) {
+      armed = "";
+      apply(data);
+    }).catch(function () {});
+  }
+  function command(name) {
+    if (name === "BRT") { bright = Math.min(1.45, bright + 0.12); paint(); return; }
+    if (name === "DIM") { bright = Math.max(0.4, bright - 0.12); paint(); return; }
+    if (name === "PRINT") {
+      note = "NO PRINTER";
+      paint();
+      setTimeout(function () { note = ""; paint(); }, 2500);
+      return;
+    }
+    if (name === "SEND") { send(); return; }
+    if (name === "CANCEL") { armed = ""; paint(); return; }
+    if (name === "CLOSE") {
+      if (!state.logged || logon) { logon = false; armed = ""; paint(); return; }
+      index = -1; armed = ""; page = 0; paint(); return;
+    }
+    if ((!state.logged || logon) && name === "MSG+") {
+      var typed = scratch.value.trim();
+      if (!scratch.dataset.cs) scratch.dataset.cs = typed.toUpperCase();
+      else if (!scratch.dataset.code) scratch.dataset.code = typed;
+      scratch.value = "";
+      if (scratch.dataset.cs && scratch.dataset.code) {
+        fetch(origin + "/api/dcdu/logon", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ callsign: scratch.dataset.cs, logon: scratch.dataset.code })
+        }).then(function (r) { return r.json(); }).then(function (data) {
+          scratch.dataset.code = "";
+          logon = false;
+          apply(data);
+        }).catch(function () {});
+      }
+      paint();
+      return;
+    }
+    if (!state.msgs.length || index < 0) {
+      if (name === "MSG+" || name === "MSG-") logon = true;
+      paint();
+      return;
+    }
+    var msg = current();
+    var keys = (msg && !msg.answered && msg.keys) || [];
+    if (name === "MSG-") { index = Math.max(0, index - 1); page = 0; armed = ""; }
+    if (name === "MSG+") {
+      if (keys.length) {
+        var at = keys.indexOf(armed);
+        armed = keys[(at + 1) % keys.length];
+      } else {
+        index = Math.min(state.msgs.length - 1, index + 1);
+        page = 0;
+        armed = "";
+      }
+    }
+    if (name === "PGE-") page = Math.max(0, page - 1);
+    if (name === "PGE+") page = Math.min(pagesOf((current() || {}).text).length - 1, page + 1);
+    paint();
+  }
+  function apply(data) {
+    if (!data || !data.ok) return;
+    var prev = state.msgs.length;
+    state = data;
+    if (!state.msgs) state.msgs = [];
+    if (state.msgs.length && index >= state.msgs.length) index = 0;
+    if (state.msgs.length > prev) { index = 0; page = 0; armed = ""; }
+    paint();
+  }
+  var left = [["BRT", true], ["DIM", false], ["MSG-", false], ["MSG+", false], ["", false]];
+  var right = [["PRINT", true], ["PGE-", false], ["PGE+", false], ["", false], ["", false]];
+  left.forEach(function (item, i) {
+    var name = item[0] || "CANCEL";
+    document.getElementById("left").appendChild(key(item[0], item[1], function () { command(name); }));
+  });
+  right.forEach(function (item, i) {
+    var name = item[0] || (i === 3 ? "CLOSE" : "SEND");
+    document.getElementById("right").appendChild(key(item[0], item[1], function () { command(name); }));
+  });
+  document.getElementById("lcd").addEventListener("click", function () { scratch.focus(); });
+  scratch.addEventListener("input", function () { paint(); });
+  paint();
+  function pull() {
+    fetch(origin + "/api/dcdu", { cache: "no-store" }).then(function (r) { return r.json(); }).then(apply).catch(function () {});
+  }
+  pull();
+  setInterval(pull, 1000);
+})();
+</script>
+</body>
+</html>

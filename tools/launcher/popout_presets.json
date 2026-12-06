@@ -1,0 +1,14 @@
+{
+  "vraas": {
+    "x": 80,
+    "y": 80,
+    "width": 520,
+    "height": 340,
+    "enabled": false,
+    "hud_visible": false,
+    "host": "127.0.0.1",
+    "port": 8765,
+    "protocol": "http",
+    "path": "/api/live/state"
+  }
+}

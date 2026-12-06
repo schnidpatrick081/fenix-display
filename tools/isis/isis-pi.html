@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="de" translate="no">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no"/>
+<title>ISIS</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; background: #000; overflow: hidden; touch-action: none; user-select: none; }
+  .turn {
+    position: absolute;
+    width: 100vh;
+    height: 100vw;
+    top: 0;
+    left: 100vw;
+    transform-origin: top left;
+    transform: rotate(90deg);
+    pointer-events: none;
+  }
+  iframe { border: 0; width: 100%; height: 100%; pointer-events: none; }
+  button {
+    position: absolute;
+    z-index: 4;
+    box-sizing: border-box;
+    width: 92px;
+    margin: 0;
+    padding: 0;
+    border: 1px solid rgba(255,255,255,.42);
+    border-radius: 8px;
+    background: rgba(0,0,0,.42);
+    color: #f2f2f2;
+    font: 700 20px "Consolas", "Lucida Console", monospace;
+    letter-spacing: .04em;
+    touch-action: none;
+    transform: rotate(90deg);
+    transform-origin: center center;
+  }
+  button:active { background: rgba(255,204,0,.72); color: #111; }
+  .r { right: 6px; }
+  .l { left: 6px; }
+  #bugs { top: 8px; height: 108px; }
+  #plus { top: 124px; height: 108px; }
+  #minus { top: 240px; height: 108px; }
+  #ls { top: 356px; height: 116px; }
+  #bup { top: 8px; height: 108px; }
+  #baro { top: 124px; height: 116px; }
+  #bdn { top: 248px; height: 100px; }
+  #rst { top: 356px; height: 116px; }
+</style>
+<link rel="stylesheet" href="/du_mip.css"/>
+<script src="/du_mip.js"></script>
+</head>
+<body>
+<div class="turn"><iframe id="screen" title="ISIS"></iframe></div>
+<button class="r" id="bugs" type="button">BUGS</button>
+<button class="r" id="plus" type="button">+</button>
+<button class="r" id="minus" type="button">−</button>
+<button class="r" id="ls" type="button">LS</button>
+<button class="l" id="bup" type="button">▲</button>
+<button class="l" id="baro" type="button">STD</button>
+<button class="l" id="bdn" type="button">▼</button>
+<button class="l" id="rst" type="button">RST</button>
+<script>
+(function () {
+  var qs = new URLSearchParams(location.search || "");
+  qs.set("fill", "1");
+  if (!qs.get("du")) qs.set("du", "isis");
+  if (!qs.get("src")) qs.set("src", "live_fenix");
+  document.getElementById("screen").src = "isis.html?" + qs.toString();
+
+  function send(key, value) {
+    var body = { key: key };
+    if (value != null) body.value = value;
+    fetch("/api/isis/press", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }).catch(function () {});
+  }
+
+  function tap(el, fn) {
+    el.addEventListener("pointerdown", function (e) {
+      e.preventDefault();
+      fn();
+    });
+  }
+
+  function hold(el, fn) {
+    var timer = null;
+    function stop() {
+      if (timer) clearInterval(timer);
+      timer = null;
+    }
+    el.addEventListener("pointerdown", function (e) {
+      e.preventDefault();
+      try { el.setPointerCapture(e.pointerId); } catch (err) {}
+      fn();
+      stop();
+      timer = setInterval(fn, 170);
+    });
+    el.addEventListener("pointerup", stop);
+    el.addEventListener("pointercancel", stop);
+  }
+
+  tap(document.getElementById("bugs"), function () { send("bugs"); });
+  tap(document.getElementById("ls"), function () { send("ls"); });
+  tap(document.getElementById("baro"), function () { send("baro"); });
+  tap(document.getElementById("rst"), function () { send("rst"); });
+  hold(document.getElementById("plus"), function () { send("plus"); });
+  hold(document.getElementById("minus"), function () { send("minus"); });
+  hold(document.getElementById("bup"), function () { send("baroEnc", 1); });
+  hold(document.getElementById("bdn"), function () { send("baroEnc", -1); });
+})();
+</script>
+</body>
+</html>

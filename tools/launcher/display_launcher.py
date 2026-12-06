@@ -2268,10 +2268,10 @@ class LauncherApi:
             return False
 
     def get_app_info(self):
-        version = "0.2.27"
+        version = "0.2.28"
         try:
             from updater import load_cfg, _publish_installed_version
-            version = str(load_cfg().get("currentVersion") or "0.2.27")
+            version = str(load_cfg().get("currentVersion") or "0.2.28")
             _publish_installed_version(version)
         except Exception:
             pass
